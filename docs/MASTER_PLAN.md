@@ -544,3 +544,41 @@ visible. Every other idea in this plan exists to keep those three true.
 
 Items 1–4 carry the whole promise: the list is safe, it comes back, and the user
 sees where he stands without seeing a board. Build those first.
+---
+
+## 14. Cloudflare: what it is for, and when to move
+
+We planned Cloudflare for three jobs. Only one of them is a data store.
+
+| Job | Service | Free numbers (checked 13 Dec 2026) | Status |
+| --- | --- | --- | --- |
+| Big files, unlimited downloads | R2 | 10 GB stored, 1M writes, 10M reads a month, **egress free** | later, if a feature needs it |
+| The connector (session code) | Workers + Durable Objects | 100k requests a day, 5 GB SQLite, WebSockets | later, when Supabase Realtime gets tight |
+| Relay for the 1-in-5 networks | TURN (Cloudflare or Turnix) | Cloudflare TURN is paid per GB outside the SFU, Turnix gives 10 GB | later |
+
+### The part people miss
+
+D1 is not a bigger database. The free plan is **500 MB per database**, and
+500 MB is exactly the Supabase number, plus a 5 GB account total across 10
+databases. What you gain is no pause and 5 GB of shared storage, not one huge
+table.
+
+Auth is the real cost. Supabase gives username and password, sessions, hashed
+passwords and row rules for $0. On Cloudflare you write all of that yourself:
+password hashing, session tokens, reset, rate limits. That is the riskiest code
+in any app, and it is the code we would be writing from scratch.
+
+### So: keep both, in this order
+
+1. **Now:** Supabase. It holds three small tables and the login, it is tested,
+   and it costs nothing. The 7-day pause is handled by the daily ping workflow.
+2. **When the data approaches 500 MB:** keep the login on Supabase, move the
+   library rows to D1 behind a Worker, and shard users across the 10 free
+   databases. The app talks to one Worker URL, so the client barely changes.
+3. **When live sync becomes the main feature:** put the session-code introducer
+   on Durable Objects. They do WebSockets and hibernate for free, so a room
+   costs nothing while nobody is in it.
+4. **When a big file feature appears:** R2, because downloads there are free.
+
+There is no reason to migrate today. There is a reason to keep the data layer
+behind `src/services/cloud.ts`: it is the only file that would change.
