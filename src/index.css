@@ -5,7 +5,7 @@
   --color-panel: #0e0e15;
   --color-panel2: #14141d;
   --color-line: #232331;
-  --color-lime: #c6ff4a;
+  --color-flare: #ff3b3b;
   --color-violet: #7c5cff;
   --color-mist: #9a9aab;
 }
@@ -48,7 +48,7 @@
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(198, 255, 74, 0.5);
+  background: rgba(255, 59, 59, 0.55);
 }
 
 .no-scrollbar::-webkit-scrollbar {

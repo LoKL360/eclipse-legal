@@ -21,6 +21,15 @@ export function makeHandle(): string {
   return `ECL-${code}`;
 }
 
+/** A name is shown to friends, so keep it plain: no tags, no control codes. */
+export function cleanName(name: string): string {
+  const plain = String(name || '')
+    .replace(/[<>\u0000-\u001f\u007f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return plain.slice(0, 24) || 'Reader';
+}
+
 function rowToProfile(row: any): Profile {
   return {
     userId: String(row.user_id),
@@ -55,7 +64,7 @@ export async function ensureProfile(userId: string, fallbackName: string): Promi
     const { error } = await supabase.from('profiles').insert({
       user_id: userId,
       handle,
-      display_name: fallbackName.slice(0, 24) || 'Reader',
+      display_name: cleanName(fallbackName),
     });
     if (!error) {
       const made = await getMyProfile(userId);
@@ -75,7 +84,7 @@ export async function pushProfileStats(
   const { error } = await supabase
     .from('profiles')
     .update({
-      display_name: stats.name.slice(0, 24),
+      display_name: cleanName(stats.name),
       hours: stats.hours,
       episodes: stats.episodes,
       chapters: stats.chapters,
@@ -86,16 +95,27 @@ export async function pushProfileStats(
   if (error) throw new Error(error.message);
 }
 
-/** Finds a person by their user ID. Any case works, with or without the dash. */
+/**
+ * Finds a person by their user ID. Any case works, with or without the dash.
+ *
+ * The text goes into a PostgREST filter, where a comma or a bracket starts a new
+ * condition. Strip those first, so a pasted string cannot add its own filter.
+ */
 export async function searchProfiles(query: string): Promise<Profile[]> {
   if (!supabase) throw new Error(NOT_SET_UP);
-  const clean = query.trim().toUpperCase().replace(/\s+/g, '');
-  if (clean.length < 4) return [];
-  const withPrefix = clean.startsWith('ECL') ? clean : `ECL-${clean}`;
+  const raw = query.trim().slice(0, 24);
+  const safe = raw.replace(/[%_,().:*"'\\]/g, ' ').replace(/\s+/g, ' ').trim();
+  const letters = raw.toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^ECL/, '');
+  if (safe.length < 3 && letters.length < 3) return [];
+
+  const filter = letters.length >= 3
+    ? `handle.eq.ECL-${letters},handle.ilike.%${letters}%,display_name.ilike.%${safe}%`
+    : `display_name.ilike.%${safe}%`;
+
   const { data, error } = await supabase
     .from('profiles')
     .select('user_id,handle,display_name,hours,episodes,chapters,completed')
-    .or(`handle.eq.${withPrefix},handle.ilike.%${clean}%,display_name.ilike.%${query.trim()}%`)
+    .or(filter)
     .limit(5);
   if (error) throw new Error(error.message);
   return (data || []).map(rowToProfile);

@@ -17,6 +17,7 @@ const TMDB_BASE = 'https://api.themoviedb.org/3';
 const TMDB_IMG_W500 = 'https://image.tmdb.org/t/p/w500';
 const TMDB_IMG_W185 = 'https://image.tmdb.org/t/p/w185';
 const TMDB_IMG_ORIG = 'https://image.tmdb.org/t/p/original';
+const TMDB_IMG_W1280 = 'https://image.tmdb.org/t/p/w1280';
 const ANILIST_URL = 'https://graphql.anilist.co';
 const MANGADEX_BASE = 'https://api.mangadex.org';
 
@@ -212,7 +213,7 @@ function normalizeTMDBItem(
     category,
     type: isMovie ? 'movie' : 'tv',
     poster: item.poster_path ? `${TMDB_IMG_W500}${item.poster_path}` : '',
-    backdrop: item.backdrop_path ? `${TMDB_IMG_ORIG}${item.backdrop_path}` : '',
+    backdrop: item.backdrop_path ? `${TMDB_IMG_W1280}${item.backdrop_path}` : '',
     description: item.overview || '',
     score: score ?? 'NR',
     genres: genres.length > 0 ? genres.slice(0, 4) : [isMovie ? 'Feature Film' : 'Series'],
@@ -245,7 +246,15 @@ function normalizeAniListAnime(item: any): MediaItem {
     score,
     genres: (item.genres || []).slice(0, 4),
     year: item.seasonYear || item.startDate?.year || '—',
-    totalEpisodes: item.episodes || (item.nextAiringEpisode?.episode || 0) - 1 || 12,
+    // Never invent a count. Airing shows report the episodes that exist; a show
+    // with no count stays unknown, so the counter cannot show a fake total.
+    totalEpisodes:
+      Number(item.episodes) > 0
+        ? Number(item.episodes)
+        : Number(item.nextAiringEpisode?.episode) > 1
+          ? Number(item.nextAiringEpisode.episode) - 1
+          : undefined,
+    runtime: Number(item.duration) > 0 ? Number(item.duration) : undefined,
     status: item.status || '',
     studio: item.studios?.nodes?.[0]?.name || '',
     trailerYoutubeId: item.trailer?.site === 'youtube' ? item.trailer.id : undefined,
@@ -402,6 +411,7 @@ const ANIME_CARD_FIELDS = `
   seasonYear
   startDate { year }
   episodes
+  duration
   nextAiringEpisode { episode }
   popularity
   studios(isMain: true) { nodes { name } }
@@ -484,16 +494,16 @@ export async function fetchCatalog(
     return { items: await fetchMangaDexReadable(page, 20, 'manga'), page, category };
   }
 
-  const [movies, series, anime, manhwa, manga, kdrama] = await Promise.all([
+  // Books are not part of this app. Mixing a manhwa into "All" gave titles
+  // that looked like an anime but counted chapters.
+  const [movies, series, anime, kdrama] = await Promise.all([
     fetchTMDBMovies(page),
     fetchTMDBSeries(page),
     fetchAniListAnime(page, 12),
-    fetchMangaDexReadable(page, 12, 'manhwa'),
-    fetchMangaDexReadable(page, 12, 'manga'),
     fetchTMDBKDrama(page),
   ]);
-  const sections = { movies, series, anime, manhwa, manga, kdrama };
-  return { items: blend([movies, series, anime, manhwa, manga, kdrama], 42), sections, page, category };
+  const sections = { movies, series, anime, manhwa: [], manga: [], kdrama };
+  return { items: blend([movies, series, anime, kdrama], 42), sections, page, category };
 }
 
 // ---------------------------------------------------------------------------
@@ -538,7 +548,10 @@ export async function searchMedia(query: string, category: MediaCategory = 'all'
     );
   }
 
-  if (['all', 'manhwa', 'manga'].includes(category)) {
+  // MangaDex only when the caller asks for books by name. The All tab and the
+  // search box stay clean, so "Solo Leveling" cannot return the 200-chapter
+  // manhwa next to the 12-episode anime with no way to tell them apart.
+  if (['manhwa', 'manga'].includes(category)) {
     tasks.push(
       mangadex(
         `/manga?title=${encodeURIComponent(q)}&limit=20&availableTranslatedLanguage[]=en` +
@@ -739,7 +752,7 @@ export async function resolveTmdbId(
 async function fetchTmdbDetails(source: MediaSourceType, id: string): Promise<MediaItem> {
   const tmdbType = source === 'tmdb-movie' ? 'movie' : 'tv';
   const data = await tmdb(`/${tmdbType}/${encodeURIComponent(id)}`, {
-    append_to_response: 'credits,videos,recommendations',
+    append_to_response: 'credits,videos,recommendations,reviews',
   });
   if (!data) throw new Error('Title not found');
 
@@ -776,17 +789,38 @@ async function fetchTmdbDetails(source: MediaSourceType, id: string): Promise<Me
     .slice(0, 8)
     .map((r: any) => normalizeTMDBItem(r));
 
+  // TMDB often leaves episode_run_time empty for a show, but the last aired
+  // episode carries the real per-episode length. Without it every episode
+  // would count as the 25 minute guess.
+  const runtime =
+    Number(data.runtime) ||
+    Number(data.episode_run_time?.[0]) ||
+    Number(data.last_episode_to_air?.runtime) ||
+    undefined;
+
+  const reviews = (data.reviews?.results || [])
+    .map((r: any) => ({
+      author: String(r.author || 'Guest').slice(0, 40),
+      rating:
+        typeof r.author_details?.rating === 'number' ? r.author_details.rating : undefined,
+      content: stripHtml(String(r.content || '')).slice(0, 900),
+      createdAt: String(r.created_at || '').slice(0, 10),
+    }))
+    .filter((r: any) => r.content.length > 80)
+    .slice(0, 4);
+
   return {
     ...base,
     tagline: data.tagline || '',
     status: data.status || '',
-    runtime: data.runtime || data.episode_run_time?.[0] || undefined,
+    runtime,
     voteCount: data.vote_count || 0,
     directorOrCreator: [...new Set([...directors, ...creators])].slice(0, 3).join(', '),
     cast,
     seasons,
     trailerYoutubeId: trailer?.key || undefined,
     recommendations,
+    reviews,
   };
 }
 
@@ -816,6 +850,9 @@ async function fetchAniListDetails(id: string): Promise<MediaItem> {
               image { large medium }
             }
           }
+        }
+        reviews(page: 1, perPage: 4, sort: RATING_DESC) {
+          nodes { id summary score createdAt user { name } }
         }
         recommendations(perPage: 8, sort: RATING_DESC) {
           nodes {
@@ -859,6 +896,20 @@ async function fetchAniListDetails(id: string): Promise<MediaItem> {
     };
   });
 
+  // AniList reviews score out of 100. The short summary reads better than a
+  // 20,000 character body cut in the middle of a sentence.
+  const reviews = (m.reviews?.nodes || [])
+    .map((r: any) => ({
+      author: String(r.user?.name || 'Guest').slice(0, 40),
+      rating: typeof r.score === 'number' && r.score > 0 ? Math.round(r.score) / 10 : undefined,
+      content: stripHtml(String(r.summary || '')).replace(/\s+/g, ' ').slice(0, 900),
+      createdAt: Number(r.createdAt)
+        ? new Date(Number(r.createdAt) * 1000).toISOString().slice(0, 10)
+        : '',
+    }))
+    .filter((r: any) => r.content.length > 80)
+    .slice(0, 4);
+
   const recommendations = (m.recommendations?.nodes || [])
     .map((n: any) => n.mediaRecommendation)
     .filter((r: any) => r && (r.coverImage?.extraLarge || r.coverImage?.large))
@@ -870,18 +921,21 @@ async function fetchAniListDetails(id: string): Promise<MediaItem> {
     tmdbSeason: mapping?.tmdbSeason,
     episodeBase: mapping?.episodeBase,
     backdrop: base.backdrop || base.poster,
-    runtime: m.duration || 24,
+    runtime: Number(m.duration) > 0 ? Number(m.duration) : undefined,
     directorOrCreator: base.studio,
     cast,
-    seasons: [
-      {
-        seasonNumber: 1,
-        name: 'Season 1',
-        episodeCount: base.totalEpisodes || 12,
-        airDate: String(base.year),
-      },
-    ],
+    seasons: base.totalEpisodes
+      ? [
+          {
+            seasonNumber: 1,
+            name: 'Season 1',
+            episodeCount: base.totalEpisodes,
+            airDate: String(base.year),
+          },
+        ]
+      : [],
     recommendations,
+    reviews,
   };
 }
 
@@ -941,12 +995,17 @@ async function fetchMangaDexDetails(
   );
   const readable = chapters.filter((c) => c.pages > 0 && !c.externalUrl);
 
+  // `lastChapter` is the author's final number and the honest total. The feed
+  // can hold extras and duplicates, so its length is only a fallback.
+  const lastChapter = Math.floor(Number(base.totalChapters) || 0);
+  const fromFeed = chapters.length;
+
   return {
     ...base,
     chapters,
     hasInSitePages: readable.length > 0,
     pageSource: readable.length > 0 ? 'MangaDex' : '',
-    totalChapters: chapters.length || base.totalChapters,
+    totalChapters: Math.max(lastChapter, fromFeed) || undefined,
   };
 }
 

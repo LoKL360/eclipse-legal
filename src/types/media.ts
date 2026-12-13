@@ -32,6 +32,13 @@ export interface ManhwaChapter {
   publishAt?: string;
 }
 
+export interface Review {
+  author: string;
+  rating?: number;
+  content: string;
+  createdAt?: string;
+}
+
 export interface MediaItem {
   id: string;
   source: MediaSourceType;
@@ -71,6 +78,7 @@ export interface MediaItem {
   hasInSitePages?: boolean;
   pageSource?: string;
   recommendations?: MediaItem[];
+  reviews?: Review[];
 }
 
 export interface WatchlistItem {

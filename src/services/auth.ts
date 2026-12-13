@@ -25,6 +25,18 @@ function accountFrom(session: { user: { id: string; email?: string | null } } | 
   return { id: session.user.id, email: session.user.email || '' };
 }
 
+/** True only when the server says the session itself is dead. */
+function isSessionDead(error: any): boolean {
+  if (!error) return false;
+  const status = Number(error.status || error.code || 0);
+  if (status === 401 || status === 403) return true;
+  const msg = String(error.message || '').toLowerCase();
+  if (/fetch|network|timeout|offline|failed to fetch/.test(msg)) return false;
+  return /session.*(missing|not found)|invalid.*(token|claim)|jwt.*expired|user not found|refresh token/.test(
+    msg
+  );
+}
+
 export async function getCurrentAccount(): Promise<AccountUser | null> {
   if (!supabase) return null;
   const { data: sessionData } = await supabase.auth.getSession();
@@ -33,11 +45,11 @@ export async function getCurrentAccount(): Promise<AccountUser | null> {
   // A saved session can point to an account that no longer exists (deleted by
   // an admin, or revoked). Ask the server once, and drop it when it is dead.
   const { data, error } = await supabase.auth.getUser();
-  if (error || !data?.user) {
-    await supabase.auth.signOut().catch(() => {});
-    return null;
-  }
-  return accountFrom({ user: data.user } as any);
+  if (!error && data?.user) return accountFrom({ user: data.user } as any);
+  // Offline or a server hiccup is not a sign-out. Keep the saved session.
+  if (!isSessionDead(error)) return saved;
+  await supabase.auth.signOut().catch(() => {});
+  return null;
 }
 
 /** Calls back with the account, or null after sign out. */

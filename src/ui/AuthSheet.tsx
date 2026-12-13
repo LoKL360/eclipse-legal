@@ -52,7 +52,7 @@ export const AuthSheet: React.FC<{ onClose: () => void; onDone: () => void }> = 
             <button
               onClick={() => setMode('login')}
               className={`px-3 h-7 rounded-md text-xs font-semibold cursor-pointer ${
-                mode === 'login' ? 'bg-lime text-ink' : 'text-mist'
+                mode === 'login' ? 'bg-flare text-ink' : 'text-mist'
               }`}
             >
               Log in
@@ -60,7 +60,7 @@ export const AuthSheet: React.FC<{ onClose: () => void; onDone: () => void }> = 
             <button
               onClick={() => setMode('create')}
               className={`px-3 h-7 rounded-md text-xs font-semibold cursor-pointer ${
-                mode === 'create' ? 'bg-lime text-ink' : 'text-mist'
+                mode === 'create' ? 'bg-flare text-ink' : 'text-mist'
               }`}
             >
               Create
@@ -85,19 +85,19 @@ export const AuthSheet: React.FC<{ onClose: () => void; onDone: () => void }> = 
             placeholder="username"
             autoCapitalize="none"
             autoCorrect="off"
-            className="w-full h-11 px-3 rounded-xl border border-line bg-panel2 text-sm outline-none focus:border-lime/60"
+            className="w-full h-11 px-3 rounded-xl border border-line bg-panel2 text-sm outline-none focus:border-flare/60"
           />
           <input
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             placeholder="password"
-            className="w-full h-11 px-3 rounded-xl border border-line bg-panel2 text-sm outline-none focus:border-lime/60"
+            className="w-full h-11 px-3 rounded-xl border border-line bg-panel2 text-sm outline-none focus:border-flare/60"
           />
           {error && <p className="text-xs text-rose-400 leading-relaxed">{error}</p>}
           <button
             disabled={busy}
-            className="w-full h-11 rounded-xl bg-lime text-ink text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+            className="w-full h-11 rounded-xl bg-flare text-ink text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
           >
             {busy && <Loader2 className="w-4 h-4 animate-spin" />}
             {mode === 'login' ? 'Log in' : 'Create account'}

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MediaCategory, MediaItem, WatchlistItem, UserStats } from './types/media';
-import { fetchCatalog, searchMedia } from './services/api';
+import { fetchCatalog, searchMedia, fetchMediaDetails } from './services/api';
 import {
   getStoredWatchlist,
   setStoredWatchlist,
@@ -9,6 +9,7 @@ import {
   getKnownTotal,
   normaliseWatchItem,
   mergeWatchlists,
+  dedupeWatchlist,
 } from './services/storage';
 import {
   AccountUser,
@@ -31,6 +32,9 @@ import { Onboarding } from './ui/Onboarding';
 import { AuthSheet } from './ui/AuthSheet';
 import { DetailDrawer } from './ui/DetailDrawer';
 import { ProfilePage } from './ui/ProfilePage';
+import { Tutorial } from './components/Tutorial';
+import { UpdateNotice, UpdateBubble } from './ui/UpdateNotice';
+import { checkForUpdate, UpdateInfo } from './services/update';
 import {
   Compass,
   Library,
@@ -45,11 +49,13 @@ import {
   Loader2,
   LogOut,
   ArrowRight,
+  HelpCircle,
 } from 'lucide-react';
 
 type Tab = 'discover' | 'library' | 'profile' | 'friends';
 
 const CONSENT_KEY = 'eclipse_legal_consent_v1';
+const TOUR_KEY = 'eclipse_legal_tour_v1';
 
 const CATEGORIES: { id: MediaCategory; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -83,9 +89,11 @@ export default function App() {
   const [catalog, setCatalog] = useState<MediaItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle');
 
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>(() =>
-    getStoredWatchlist().map(normaliseWatchItem)
+    dedupeWatchlist(getStoredWatchlist().map(normaliseWatchItem))
   );
   const [streak] = useState(() => checkAndUpdateStreak());
   const stats = useMemo<UserStats>(
@@ -106,9 +114,15 @@ export default function App() {
   const [friendCode, setFriendCode] = useState('');
   const [friendMsg, setFriendMsg] = useState('');
   const [toast, setToast] = useState('');
+  const [tourOpen, setTourOpen] = useState(false);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [updateLater, setUpdateLater] = useState(false);
 
   const lastPush = useRef('');
   const lastStamp = useRef<string | null>(null);
+  const watchRef = useRef(watchlist);
+  watchRef.current = watchlist;
+  const triedDetails = useRef<Set<string>>(new Set());
 
   const flash = useCallback((text: string) => {
     setToast(text);
@@ -120,14 +134,24 @@ export default function App() {
     let dead = false;
     setLoading(true);
     setError('');
+    // A stuck request must not leave the page on a spinner.
+    const timer = window.setTimeout(() => {
+      if (dead) return;
+      setLoading(false);
+      setError('The catalog is slow to answer. Check your network and retry.');
+    }, 15000);
     fetchCatalog(category, 1, 'all')
       .then((r) => !dead && setCatalog(r.items || []))
       .catch(() => !dead && setError('Could not reach the catalog. Try again.'))
-      .finally(() => !dead && setLoading(false));
+      .finally(() => {
+        window.clearTimeout(timer);
+        if (!dead) setLoading(false);
+      });
     return () => {
       dead = true;
+      window.clearTimeout(timer);
     };
-  }, [category]);
+  }, [category, reloadKey]);
 
   // Search
   useEffect(() => {
@@ -178,20 +202,97 @@ export default function App() {
     })();
   }, [account, flash]);
 
+  // A card carries only what a list response has: no episode count, no runtime,
+  // no story. Fill those from the detail call once per title, and store it, so
+  // every counter has a real total to work with.
+  useEffect(() => {
+    const needs = watchlist
+      .filter((w) => {
+        if (triedDetails.current.has(w.mediaId)) return false;
+        const total = getKnownTotal(w.media);
+        return (
+          !w.media.description ||
+          total === 0 ||
+          (w.media.type === 'movie' && !w.media.runtime)
+        );
+      })
+      .slice(0, 20);
+    if (!needs.length) return;
+    needs.forEach((w) => triedDetails.current.add(w.mediaId));
+
+    let alive = true;
+    (async () => {
+      for (const w of needs) {
+        try {
+          const full = await fetchMediaDetails(w.media.source, w.media.sourceId);
+          if (!alive) return;
+          const known = getKnownTotal(full);
+          setWatchlist((list) => {
+            const next = list.map((x) => {
+              if (x.mediaId !== w.mediaId) return x;
+              const progress = known > 0 ? Math.min(x.progress, known) : x.progress;
+              return {
+                ...x,
+                media: full,
+                progress,
+                total: known || x.total,
+                status:
+                  known > 0 && progress >= known && x.status === 'watching' ? 'completed' : x.status,
+              };
+            });
+            setStoredWatchlist(next);
+            return next;
+          });
+        } catch {
+          /* keep the small copy */
+        }
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [watchlist.length]);
+
   // Cloud push
   useEffect(() => {
     if (!account) return;
     const json = JSON.stringify(watchlist);
     if (json === lastPush.current) return;
+    setSaveState('saving');
     const t = setTimeout(() => {
       pushCloudLibrary(account.id, watchlist)
         .then(() => {
           lastPush.current = json;
+          setSaveState('saved');
         })
-        .catch(() => flash('Could not save. Check your network.'));
+        .catch(() => {
+          setSaveState('failed');
+          flash('Could not save. Check your network.');
+        });
     }, 1200);
     return () => clearTimeout(t);
   }, [watchlist, account, flash]);
+
+  // Save before the tab goes away, so a change made a second ago is not lost.
+  useEffect(() => {
+    if (!account) return;
+    const flush = () => {
+      if (document.visibilityState !== 'hidden') return;
+      const json = JSON.stringify(watchRef.current);
+      if (json === lastPush.current) return;
+      pushCloudLibrary(account.id, watchRef.current)
+        .then(() => {
+          lastPush.current = json;
+        })
+        .catch(() => {});
+    };
+    document.addEventListener('visibilitychange', flush);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      document.removeEventListener('visibilitychange', flush);
+      window.removeEventListener('pagehide', flush);
+    };
+  }, [account]);
 
   // Profile + friends
   useEffect(() => {
@@ -229,11 +330,23 @@ export default function App() {
 
   const persist = (list: WatchlistItem[]) => {
     setWatchlist(list);
-    setStoredWatchlist(list);
+    if (!setStoredWatchlist(list)) {
+      flash('Could not save on this device. Free up space, then try again.');
+    }
   };
 
   const addOrUpdate = (item: WatchlistItem) => {
-    const next = [item, ...watchlist.filter((w) => w.mediaId !== item.mediaId)];
+    // The same work can arrive from two sources. Keep one row: same name, year
+    // and type. A sequel has a different year, so it stays separate.
+    const fingerprint = (m: MediaItem) =>
+      `${m.type}|${String(m.year)}|${m.title.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+    const print = fingerprint(item.media);
+    const next = [
+      item,
+      ...watchlist.filter(
+        (w) => w.mediaId !== item.mediaId && fingerprint(w.media) !== print
+      ),
+    ];
     persist(next);
     flash('Library updated');
   };
@@ -284,6 +397,21 @@ export default function App() {
     flash('Logged out. This device keeps the library.');
   };
 
+  /** One tap: mark the title done with a full count. */
+  const finish = (w: WatchlistItem) => {
+    const total = Math.max(w.total || getKnownTotal(w.media) || 0, w.progress, 1);
+    const now = new Date().toISOString();
+    addOrUpdate({
+      ...w,
+      status: 'completed',
+      progress: total,
+      total,
+      lastWatched: now,
+      completedAt: now,
+    });
+    flash('Finished');
+  };
+
   const addFriendByCode = async () => {
     if (!account) {
       setAuthOpen(true);
@@ -320,8 +448,29 @@ export default function App() {
     setConsent(true);
     try {
       localStorage.setItem(CONSENT_KEY, 'yes');
+      localStorage.setItem(TOUR_KEY, 'done');
     } catch {}
+    setTourOpen(true);
   };
+
+  // The update file on GitHub decides. Nothing shows when it is missing.
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      checkForUpdate().then((info) => info && setUpdate(info));
+    }, 1500);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  // Returning visitors get the tour once, after the first launch on this version.
+  useEffect(() => {
+    if (!consent) return;
+    try {
+      if (!localStorage.getItem(TOUR_KEY)) {
+        localStorage.setItem(TOUR_KEY, 'done');
+        setTourOpen(true);
+      }
+    } catch {}
+  }, [consent]);
 
   const navItems = [
     { id: 'discover' as Tab, label: 'Discover', icon: Compass },
@@ -337,7 +486,7 @@ export default function App() {
       <div className="flex">
         {/* Desktop rail */}
         <aside className="hidden lg:flex fixed left-0 top-0 h-screen w-20 flex-col items-center py-6 border-r border-line bg-panel/60 z-30">
-          <div className="w-10 h-10 rounded-xl bg-lime text-ink grid place-items-center font-display font-black text-lg">
+          <div className="w-10 h-10 rounded-xl bg-flare text-ink grid place-items-center font-display font-black text-lg">
             E
           </div>
           <nav className="mt-10 flex flex-col gap-2">
@@ -346,18 +495,27 @@ export default function App() {
                 key={n.id}
                 onClick={() => setTab(n.id)}
                 title={n.label}
+                data-tour={n.id === 'library' ? 'library' : n.id === 'friends' ? 'friends' : undefined}
                 className={`w-11 h-11 rounded-xl grid place-items-center cursor-pointer transition ${
-                  tab === n.id ? 'bg-lime text-ink' : 'text-mist hover:text-white hover:bg-panel2'
+                  tab === n.id ? 'bg-flare text-ink' : 'text-mist hover:text-white hover:bg-panel2'
                 }`}
               >
                 <n.icon className="w-5 h-5" />
               </button>
             ))}
           </nav>
-          <div className="mt-auto">
+          <div className="mt-auto flex flex-col gap-2">
+            <button
+              onClick={() => setTourOpen(true)}
+              title="Tour"
+              className="w-11 h-11 rounded-xl grid place-items-center text-mist hover:text-white hover:bg-panel2 cursor-pointer"
+            >
+              <HelpCircle className="w-5 h-5" />
+            </button>
             <button
               onClick={() => (account ? logout() : setAuthOpen(true))}
               title={account ? 'Log out' : 'Log in'}
+              data-tour="account"
               className="w-11 h-11 rounded-xl grid place-items-center text-mist hover:text-white hover:bg-panel2 cursor-pointer"
             >
               {account ? <LogOut className="w-5 h-5" /> : <UserRound className="w-5 h-5" />}
@@ -370,7 +528,7 @@ export default function App() {
           {/* Top bar */}
           <header className="sticky top-0 z-20 glass border-b border-line">
             <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center gap-3">
-              <div className="lg:hidden w-8 h-8 rounded-lg bg-lime text-ink grid place-items-center font-display font-black">
+              <div className="lg:hidden w-8 h-8 rounded-lg bg-flare text-ink grid place-items-center font-display font-black">
                 E
               </div>
               <div className="flex-1 max-w-md relative">
@@ -379,7 +537,7 @@ export default function App() {
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Search movies, series, anime..."
-                  className="w-full h-10 pl-9 pr-9 rounded-xl bg-panel border border-line text-sm outline-none focus:border-lime/50"
+                  className="w-full h-10 pl-9 pr-9 rounded-xl bg-panel border border-line text-sm outline-none focus:border-flare/50"
                 />
                 {searching && (
                   <Loader2 className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-mist" />
@@ -394,16 +552,32 @@ export default function App() {
                 )}
               </div>
               <div className="hidden sm:flex items-center gap-2 text-xs text-mist">
-                <Flame className="w-4 h-4 text-lime" />
+                <Flame className="w-4 h-4 text-flare" />
                 {stats.streakDays}-day streak
               </div>
+              {account && saveState !== 'idle' && (
+                <span
+                  className={`hidden sm:inline text-[11px] ${
+                    saveState === 'failed' ? 'text-rose-400' : 'text-mist'
+                  }`}
+                >
+                  {saveState === 'saving' ? 'Saving…' : saveState === 'failed' ? 'Not saved' : 'Saved'}
+                </span>
+              )}
+              <button
+                onClick={() => setTourOpen(true)}
+                aria-label="Open the tour"
+                className="lg:hidden w-9 h-9 rounded-xl border border-line grid place-items-center text-mist hover:text-white cursor-pointer"
+              >
+                <HelpCircle className="w-4 h-4" />
+              </button>
             </div>
           </header>
 
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5">
             {/* Category chips */}
             {(tab === 'discover' || tab === 'library') && (
-              <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+              <div data-tour="categories" className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
                 {CATEGORIES.map((c) => (
                   <button
                     key={c.id}
@@ -423,7 +597,15 @@ export default function App() {
             {tab === 'discover' && (
               <div className="mt-4 animate-rise">
                 {error && (
-                  <div className="mb-4 rounded-xl border border-line bg-panel p-4 text-sm text-mist">{error}</div>
+                  <div className="mb-4 rounded-xl border border-line bg-panel p-4 text-sm text-mist flex items-center justify-between gap-3">
+                    <span>{error}</span>
+                    <button
+                      onClick={() => setReloadKey((k) => k + 1)}
+                      className="shrink-0 h-8 px-3 rounded-lg bg-flare text-ink text-xs font-bold cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                  </div>
                 )}
 
                 {featured && !query && (
@@ -438,14 +620,14 @@ export default function App() {
                       <div className="absolute inset-0 bg-gradient-to-t from-ink via-transparent to-transparent" />
                     </div>
                     <div className="relative p-6 sm:p-10 max-w-xl">
-                      <p className="text-[10px] uppercase tracking-[0.3em] text-lime">Spotlight</p>
+                      <p className="text-[10px] uppercase tracking-[0.3em] text-flare">Spotlight</p>
                       <h1 className="mt-3 text-3xl sm:text-5xl font-display font-bold leading-[1.02]">
                         {featured.title}
                       </h1>
                       <div className="mt-3 flex items-center gap-3 text-xs text-mist font-mono">
                         <span>{featured.year}</span>
                         {featured.score && featured.score !== 'NR' && (
-                          <span className="inline-flex items-center gap-1 text-lime">
+                          <span className="inline-flex items-center gap-1 text-flare">
                             <Star className="w-3 h-3 fill-current" /> {featured.score}
                           </span>
                         )}
@@ -457,7 +639,7 @@ export default function App() {
                       <div className="mt-5 flex gap-2">
                         <button
                           onClick={() => setSelected(featured)}
-                          className="h-10 px-5 rounded-xl bg-lime text-ink text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+                          className="h-10 px-5 rounded-xl bg-flare text-ink text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
                         >
                           View details <ArrowRight className="w-4 h-4" />
                         </button>
@@ -467,7 +649,7 @@ export default function App() {
                         >
                           {watchlist.some((w) => w.mediaId === featured.id) ? (
                             <>
-                              <Check className="w-4 h-4 text-lime" /> In library
+                              <Check className="w-4 h-4 text-flare" /> In library
                             </>
                           ) : (
                             <>
@@ -495,14 +677,15 @@ export default function App() {
                   </div>
                 ) : (
                   <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-                    {shown.map((m) => (
-                      <MediaCard
-                        key={m.id}
-                        media={m}
-                        inLibrary={watchlist.some((w) => w.mediaId === m.id)}
-                        onOpen={() => setSelected(m)}
-                        onAdd={() => toggleAdd(m)}
-                      />
+                    {shown.map((m, i) => (
+                      <div key={m.id} data-tour={i === 0 ? 'first-card' : undefined}>
+                        <MediaCard
+                          media={m}
+                          inLibrary={watchlist.some((w) => w.mediaId === m.id)}
+                          onOpen={() => setSelected(m)}
+                          onAdd={() => toggleAdd(m)}
+                        />
+                      </div>
                     ))}
                   </div>
                 )}
@@ -524,7 +707,7 @@ export default function App() {
                     <p className="text-sm text-mist">Your library is empty.</p>
                     <button
                       onClick={() => setTab('discover')}
-                      className="mt-3 h-9 px-4 rounded-lg bg-lime text-ink text-xs font-bold cursor-pointer"
+                      className="mt-3 h-9 px-4 rounded-lg bg-flare text-ink text-xs font-bold cursor-pointer"
                     >
                       Find something
                     </button>
@@ -547,31 +730,41 @@ export default function App() {
                         <div className="min-w-0 flex-1">
                           <button
                             onClick={() => setSelected(w.media)}
-                            className="text-sm font-semibold truncate block text-left hover:text-lime cursor-pointer"
+                            className="text-sm font-semibold truncate block text-left hover:text-flare cursor-pointer"
                           >
                             {w.media.title}
                           </button>
                           <p className="text-[11px] text-mist capitalize mt-0.5">
-                            {w.status.replace(/_/g, ' ')} · {w.progress}
-                            {w.total ? `/${w.total}` : ''}
+                            {w.status.replace(/_/g, ' ')} ·{' '}
+                            {w.total > 0 ? Math.min(w.progress, w.total) : w.progress}
+                            {w.total > 0 ? `/${w.total}` : ''}
                           </p>
-                          <div className="mt-2 flex gap-1.5">
+                          <div className="mt-2 flex items-center gap-1.5">
                             <button
                               onClick={() => bump(w.mediaId, -1, w.media)}
-                              className="w-7 h-7 rounded-md border border-line grid place-items-center text-xs cursor-pointer"
+                              aria-label="One less"
+                              className="h-8 px-2.5 rounded-md border border-line text-xs font-semibold text-mist cursor-pointer hover:text-white"
                             >
-                              −
+                              −1
                             </button>
                             <button
                               onClick={() => bump(w.mediaId, 1, w.media)}
-                              className="w-7 h-7 rounded-md border border-line grid place-items-center text-xs cursor-pointer"
+                              className="h-8 px-2.5 rounded-md bg-flare text-ink text-xs font-bold cursor-pointer"
                             >
-                              +
+                              +1
                             </button>
+                            {w.status !== 'completed' && (
+                              <button
+                                onClick={() => finish(w)}
+                                className="h-8 px-2.5 rounded-md border border-line text-xs font-semibold inline-flex items-center gap-1 cursor-pointer hover:border-flare/50"
+                              >
+                                <Check className="w-3 h-3 text-flare" /> Finish
+                              </button>
+                            )}
                           </div>
                         </div>
                         {w.score ? (
-                          <span className="text-[11px] font-mono text-lime inline-flex items-center gap-1">
+                          <span className="text-[11px] font-mono text-flare inline-flex items-center gap-1">
                             <Star className="w-3 h-3 fill-current" /> {w.score}
                           </span>
                         ) : null}
@@ -588,6 +781,7 @@ export default function App() {
                 handle={profile?.handle || ''}
                 stats={stats}
                 watchlist={watchlist}
+                friends={friends}
                 signedIn={Boolean(account)}
                 onOpenTitle={setSelected}
                 onLogin={() => setAuthOpen(true)}
@@ -611,7 +805,7 @@ export default function App() {
                         navigator.clipboard?.writeText(profile.handle);
                         flash('ID copied');
                       }}
-                      className="h-9 px-3 rounded-lg bg-lime text-ink text-xs font-bold cursor-pointer"
+                      className="h-9 px-3 rounded-lg bg-flare text-ink text-xs font-bold cursor-pointer"
                     >
                       Copy
                     </button>
@@ -623,11 +817,11 @@ export default function App() {
                     value={friendCode}
                     onChange={(e) => setFriendCode(e.target.value)}
                     placeholder="ECL-XXXXXX"
-                    className="flex-1 h-10 px-3 rounded-xl bg-panel border border-line text-sm font-mono outline-none focus:border-lime/50"
+                    className="flex-1 h-10 px-3 rounded-xl bg-panel border border-line text-sm font-mono outline-none focus:border-flare/50"
                   />
                   <button
                     onClick={addFriendByCode}
-                    className="h-10 px-4 rounded-xl bg-lime text-ink text-xs font-bold cursor-pointer"
+                    className="h-10 px-4 rounded-xl bg-flare text-ink text-xs font-bold cursor-pointer"
                   >
                     Add
                   </button>
@@ -680,8 +874,9 @@ export default function App() {
             <button
               key={n.id}
               onClick={() => setTab(n.id)}
+              data-tour={n.id === 'library' ? 'library' : n.id === 'friends' ? 'friends' : undefined}
               className={`h-16 flex flex-col items-center justify-center gap-1 text-[10px] font-semibold cursor-pointer ${
-                tab === n.id ? 'text-lime' : 'text-mist'
+                tab === n.id ? 'text-flare' : 'text-mist'
               }`}
             >
               <n.icon className="w-5 h-5" />
@@ -702,6 +897,7 @@ export default function App() {
           }}
           onRemove={remove}
           onProgress={bump}
+          onOpenTitle={setSelected}
         />
       )}
 
@@ -715,6 +911,15 @@ export default function App() {
         />
       )}
 
+      <Tutorial isOpen={tourOpen} onClose={() => setTourOpen(false)} />
+
+      {update && !updateLater && (
+        <UpdateNotice info={update} onLater={() => setUpdateLater(true)} />
+      )}
+      {update && updateLater && (
+        <UpdateBubble info={update} onOpen={() => setUpdateLater(false)} />
+      )}
+
       {toast && (
         <div className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-[80] px-4 py-2.5 rounded-xl bg-panel border border-line text-xs shadow-xl animate-rise">
           {toast}
@@ -722,6 +927,24 @@ export default function App() {
       )}
     </div>
   );
+}
+
+/** "Anime · 12 ep" or "Film · 2024", so the unit is never a surprise. */
+function kindLabel(media: MediaItem): string {
+  const total = getKnownTotal(media);
+  const kind =
+    media.type === 'movie'
+      ? 'Film'
+      : media.category === 'anime'
+        ? 'Anime'
+        : media.category === 'kdrama'
+          ? 'Asian Drama'
+          : media.category === 'manga' || media.category === 'manhwa'
+            ? 'Manhwa'
+            : 'Series';
+  const unit = media.category === 'manga' || media.category === 'manhwa' ? 'ch' : 'ep';
+  const count = total > 0 ? ` · ${total} ${unit}` : '';
+  return `${kind}${count} · ${media.year}`;
 }
 
 const MediaCard: React.FC<{
@@ -755,15 +978,15 @@ const MediaCard: React.FC<{
       }}
       aria-label={inLibrary ? 'Remove from library' : 'Add to library'}
       className={`absolute top-2 right-2 w-7 h-7 rounded-lg grid place-items-center backdrop-blur-sm cursor-pointer ${
-        inLibrary ? 'bg-lime text-ink' : 'bg-black/50 text-white hover:bg-lime hover:text-ink'
+        inLibrary ? 'bg-flare text-ink' : 'bg-black/50 text-white hover:bg-flare hover:text-ink'
       }`}
     >
       {inLibrary ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
     </button>
     <button onClick={onOpen} className="block w-full text-left mt-2 cursor-pointer">
-      <p className="text-xs font-semibold truncate group-hover:text-lime">{media.title}</p>
+      <p className="text-xs font-semibold truncate group-hover:text-flare">{media.title}</p>
       <p className="text-[10px] text-mist font-mono">
-        {media.year} {media.score && media.score !== 'NR' ? `· ★ ${media.score}` : ''}
+        {kindLabel(media)} {media.score && media.score !== 'NR' ? `· ★ ${media.score}` : ''}
       </p>
     </button>
   </div>
