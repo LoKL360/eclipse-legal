@@ -17,11 +17,22 @@
     color-scheme: dark;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    /* Android inflates text on some phones without this. */
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
   }
 
   body {
     overflow-x: hidden;
+    /* No grey flash on tap, and no pull-to-refresh inside the app. */
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: contain;
     font-family: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+  }
+
+  /* A thumb is bigger than a mouse. Keep the small controls usable. */
+  button, a, select, label {
+    touch-action: manipulation;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -67,6 +78,14 @@
 .glass {
   background: rgba(14, 14, 21, 0.72);
   backdrop-filter: blur(16px);
+}
+
+/* The notch and the gesture bar. Zero in a normal browser tab. */
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
 }
 
 @keyframes rise {

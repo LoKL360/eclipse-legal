@@ -513,7 +513,7 @@ export default function App() {
   ];
 
   return (
-    <div className="min-h-screen bg-ink text-white">
+    <div className="min-h-[100dvh] bg-ink text-white">
       {!consent && <Onboarding onAccept={accept} />}
 
       <div className="flex">
@@ -557,9 +557,9 @@ export default function App() {
         </aside>
 
         {/* Main */}
-        <main className="flex-1 lg:pl-20 pb-20 lg:pb-0">
+        <main className="flex-1 lg:pl-20 pb-[calc(4.25rem+env(safe-area-inset-bottom))] lg:pb-0">
           {/* Top bar */}
-          <header className="sticky top-0 z-20 glass border-b border-line">
+          <header className="sticky top-0 z-20 glass border-b border-line pt-safe">
             <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center gap-3">
               <div className="lg:hidden w-8 h-8 rounded-lg bg-flare text-ink grid place-items-center font-display font-black">
                 E
@@ -569,8 +569,8 @@ export default function App() {
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search movies, series, anime..."
-                  className="w-full h-10 pl-9 pr-9 rounded-xl bg-panel border border-line text-sm outline-none focus:border-flare/50"
+                  placeholder="Search a title..."
+                  className="w-full h-10 pl-9 pr-9 rounded-xl bg-panel border border-line text-base sm:text-sm outline-none focus:border-flare/50"
                 />
                 {searching && (
                   <Loader2 className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-mist" />
@@ -600,14 +600,14 @@ export default function App() {
               <button
                 onClick={() => setTourOpen(true)}
                 aria-label="Open the tour"
-                className="lg:hidden w-9 h-9 rounded-xl border border-line grid place-items-center text-mist hover:text-white cursor-pointer"
+                className="lg:hidden w-10 h-10 rounded-xl border border-line grid place-items-center text-mist hover:text-white cursor-pointer"
               >
                 <HelpCircle className="w-4 h-4" />
               </button>
             </div>
           </header>
 
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-5">
             {/* Category chips */}
             {(tab === 'discover' || tab === 'library') && (
               <div data-tour="categories" className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
@@ -615,7 +615,7 @@ export default function App() {
                   <button
                     key={c.id}
                     onClick={() => setCategory(c.id)}
-                    className={`shrink-0 h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer ${
+                    className={`shrink-0 h-9 sm:h-8 px-3.5 sm:px-3 rounded-lg text-xs font-semibold cursor-pointer ${
                       category === c.id
                         ? 'bg-white text-ink'
                         : 'bg-panel border border-line text-mist hover:text-white'
@@ -672,13 +672,13 @@ export default function App() {
                       <div className="mt-5 flex gap-2">
                         <button
                           onClick={() => setSelected(featured)}
-                          className="h-10 px-5 rounded-xl bg-flare text-ink text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+                          className="h-11 sm:h-10 px-4 sm:px-5 rounded-xl bg-flare text-ink text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
                         >
                           View details <ArrowRight className="w-4 h-4" />
                         </button>
                         <button
                           onClick={() => toggleAdd(featured)}
-                          className="h-10 px-4 rounded-xl border border-line bg-panel/70 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+                          className="h-11 sm:h-10 px-4 rounded-xl border border-line bg-panel/70 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
                         >
                           {watchlist.some((w) => w.mediaId === featured.id) ? (
                             <>
@@ -776,20 +776,20 @@ export default function App() {
                             <button
                               onClick={() => bump(w.mediaId, -1, w.media)}
                               aria-label="One less"
-                              className="h-8 px-2.5 rounded-md border border-line text-xs font-semibold text-mist cursor-pointer hover:text-white"
+                              className="h-9 sm:h-8 px-3 sm:px-2.5 rounded-md border border-line text-xs font-semibold text-mist cursor-pointer hover:text-white"
                             >
                               −1
                             </button>
                             <button
                               onClick={() => bump(w.mediaId, 1, w.media)}
-                              className="h-8 px-2.5 rounded-md bg-flare text-ink text-xs font-bold cursor-pointer"
+                              className="h-9 sm:h-8 px-3 sm:px-2.5 rounded-md bg-flare text-ink text-xs font-bold cursor-pointer"
                             >
                               +1
                             </button>
                             {w.status !== 'completed' && (
                               <button
                                 onClick={() => finish(w)}
-                                className="h-8 px-2.5 rounded-md border border-line text-xs font-semibold inline-flex items-center gap-1 cursor-pointer hover:border-flare/50"
+                                className="h-9 sm:h-8 px-3 sm:px-2.5 rounded-md border border-line text-xs font-semibold inline-flex items-center gap-1 cursor-pointer hover:border-flare/50"
                               >
                                 <Check className="w-3 h-3 text-flare" /> Finish
                               </button>
@@ -880,7 +880,7 @@ export default function App() {
                         <p className="text-sm font-semibold truncate">{f.name}</p>
                         <p className="text-[10px] text-mist font-mono">{f.handle}</p>
                       </div>
-                      <div className="text-right text-[10px] text-mist font-mono">
+                                                <div className="text-right text-[10px] text-mist font-mono shrink-0">
                         {f.hours}h · {f.episodes} ep
                       </div>
                       <button
@@ -889,7 +889,7 @@ export default function App() {
                           await removeFriend(account.id, f.userId);
                           setFriends(await listFriends(account.id));
                         }}
-                        className="text-mist hover:text-rose-400 cursor-pointer"
+                                                  className="w-9 h-9 shrink-0 grid place-items-center rounded-lg text-mist hover:text-rose-400 cursor-pointer"
                         aria-label="Remove friend"
                       >
                         <X className="w-4 h-4" />
@@ -900,7 +900,7 @@ export default function App() {
               </div>
             )}
           </div>
-          <footer className="pb-6 pt-2 text-[10px] leading-relaxed text-mist/70">
+          <footer className="max-w-6xl mx-auto px-4 sm:px-6 pb-8 lg:pb-6 pt-2 text-[10px] leading-relaxed text-mist/70">
             This product uses the TMDB API but is not endorsed or certified by TMDB. Anime data
             from AniList. Hours are estimates from each title's runtime.
           </footer>
@@ -908,14 +908,14 @@ export default function App() {
       </div>
 
       {/* Mobile bottom nav */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 glass border-t border-line">
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 glass border-t border-line pb-safe">
         <div className="grid grid-cols-4">
           {navItems.map((n) => (
             <button
               key={n.id}
               onClick={() => setTab(n.id)}
               data-tour={n.id === 'library' ? 'library' : n.id === 'friends' ? 'friends' : undefined}
-              className={`h-16 flex flex-col items-center justify-center gap-1 text-[10px] font-semibold cursor-pointer ${
+              className={`h-14 flex flex-col items-center justify-center gap-1 text-[10px] font-semibold cursor-pointer ${
                 tab === n.id ? 'text-flare' : 'text-mist'
               }`}
             >
@@ -961,7 +961,7 @@ export default function App() {
       )}
 
       {toast && (
-        <div className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-[80] px-4 py-2.5 rounded-xl bg-panel border border-line text-xs shadow-xl animate-rise">
+        <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-6 left-1/2 -translate-x-1/2 z-[80] max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-xl bg-panel border border-line text-xs shadow-xl animate-rise">
           {toast}
         </div>
       )}
@@ -1017,7 +1017,7 @@ const MediaCard: React.FC<{
         onAdd();
       }}
       aria-label={inLibrary ? 'Remove from library' : 'Add to library'}
-      className={`absolute top-2 right-2 w-7 h-7 rounded-lg grid place-items-center backdrop-blur-sm cursor-pointer ${
+      className={`absolute top-2 right-2 w-8 h-8 sm:w-7 sm:h-7 rounded-lg grid place-items-center backdrop-blur-sm cursor-pointer ${
         inLibrary ? 'bg-flare text-ink' : 'bg-black/50 text-white hover:bg-flare hover:text-ink'
       }`}
     >
