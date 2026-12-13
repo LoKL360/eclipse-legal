@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="256" y1="0" x2="256" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#16161C" />
+      <stop offset="100%" stop-color="#070709" />
+    </linearGradient>
+    <radialGradient id="ambient" cx="48%" cy="46%" r="54%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.20" />
+      <stop offset="55%" stop-color="#6366F1" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="corona" x1="96" y1="96" x2="416" y2="416" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="50%" stop-color="#F8FAFC" />
+      <stop offset="100%" stop-color="#818CF8" />
+    </linearGradient>
+    <linearGradient id="rim" x1="256" y1="0" x2="256" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.04" />
+    </linearGradient>
+    <linearGradient id="play" x1="220" y1="196" x2="316" y2="316" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#E2E8F0" />
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="16" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <rect x="8" y="8" width="496" height="496" rx="112" fill="url(#bg)" />
+  <rect x="8" y="8" width="496" height="496" rx="112" fill="url(#ambient)" />
+  <rect x="9.5" y="9.5" width="493" height="493" rx="110.5" stroke="url(#rim)" stroke-width="3" />
+
+  <circle cx="252" cy="252" r="158" stroke="url(#corona)" stroke-width="18" opacity="0.26" filter="url(#glow)" />
+  <circle cx="252" cy="252" r="158" fill="url(#corona)" />
+  <circle cx="265" cy="262" r="149" fill="#09090D" />
+  <circle cx="252" cy="252" r="157.5" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.5" />
+
+  <path
+    d="M234 206.5C234 198.8 242.4 194.1 249 198.1L322 241.6C328.4 245.4 328.4 254.7 322 258.5L249 302C242.4 306 234 301.3 234 293.6V206.5Z"
+    transform="translate(-4, 12)"
+    fill="url(#play)"
+  />
+</svg>

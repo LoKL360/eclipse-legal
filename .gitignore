@@ -12,3 +12,7 @@ coverage/
 .resettest.json
 .friendtest.mjs
 .friendusers.json
+
+*.jks
+*.keystore
+local.properties

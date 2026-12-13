@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Eclipse - Track what you love</title>
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="icon" type="image/x-icon" href="./favicon.ico" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <meta name="theme-color" content="#09090b" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <meta name="description" content="Eclipse tracks the movies, series, anime and dramas you finish. Hours, streaks and badges, in one dark screen." />
+    <meta property="og:title" content="Eclipse - Track what you love" />
+    <meta property="og:description" content="Eclipse tracks the movies, series, anime and dramas you finish. Hours, streaks and badges, in one dark screen." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <script>
+      // Sandboxed frames without allow-same-origin block localStorage and throw
+      // a SecurityError. Install a memory fallback so the app still runs.
+      (function () {
+        try {
+          window.localStorage.getItem('eclipse_probe');
+        } catch (e) {
+          var store = {};
+          var shim = {
+            getItem: function (k) {
+              return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null;
+            },
+            setItem: function (k, v) {
+              store[k] = String(v);
+            },
+            removeItem: function (k) {
+              delete store[k];
+            },
+            clear: function () {
+              store = {};
+            },
+            key: function (i) {
+              return Object.keys(store)[i] || null;
+            },
+            get length() {
+              return Object.keys(store).length;
+            },
+          };
+          try {
+            Object.defineProperty(window, 'localStorage', {
+              configurable: true,
+              value: shim,
+            });
+          } catch (err) {}
+        }
+      })();
+
+      // Theme bootstrap. localStorage can throw when the app runs inside a
+      // sandboxed iframe, so every access stays inside try/catch.
+      (function () {
+        try {
+          var t = localStorage.getItem('eclipse_theme');
+          if (t === 'dark') document.documentElement.classList.add('dark');
+        } catch (e) {}
+      })();
+
+      // Last-resort error notice. Without this a startup error leaves a blank
+      // page, which looks like a sandbox failure with no explanation.
+      (function () {
+        var shown = false;
+        function show(message) {
+          if (shown) return;
+          shown = true;
+          var box = document.createElement('div');
+          box.setAttribute('role', 'alert');
+          box.style.cssText =
+            'position:fixed;left:16px;right:16px;bottom:16px;z-index:9999;' +
+            'padding:14px 16px;border-radius:12px;background:#18181b;color:#fafafa;' +
+            'font:13px/1.5 system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.4)';
+          box.textContent = 'Eclipse hit an error: ' + message;
+          var close = document.createElement('button');
+          close.textContent = 'Dismiss';
+          close.style.cssText =
+            'margin-left:12px;padding:3px 8px;border-radius:6px;border:1px solid #3f3f46;' +
+            'background:transparent;color:inherit;font:inherit;cursor:pointer';
+          close.onclick = function () {
+            box.remove();
+            shown = false;
+          };
+          box.appendChild(close);
+          document.body.appendChild(box);
+        }
+        window.addEventListener('error', function (e) {
+          show((e && e.message) || 'Unknown script error');
+        });
+        window.addEventListener('unhandledrejection', function (e) {
+          var reason = e && e.reason;
+          show((reason && (reason.message || String(reason))) || 'Unhandled promise rejection');
+        });
+      })();
+    </script>
+    <script type="module" crossorigin src="./assets/index-CoWRVdOo.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-CXkgDTLk.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>
