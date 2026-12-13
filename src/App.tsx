@@ -36,6 +36,9 @@ import { DetailDrawer } from './ui/DetailDrawer';
 import { ProfilePage } from './ui/ProfilePage';
 import { Tutorial } from './components/Tutorial';
 import { UpdateNotice, UpdateBubble } from './ui/UpdateNotice';
+import { LockScreen } from './ui/LockScreen';
+import { VaultCard } from './ui/VaultCard';
+import { flushVault, hasVault, saveVault, vaultActive } from './services/vault';
 import { checkForUpdate, UpdateInfo } from './services/update';
 import {
   Compass,
@@ -94,8 +97,9 @@ export default function App() {
   const [reloadKey, setReloadKey] = useState(0);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle');
 
+  const [locked, setLocked] = useState(() => hasVault());
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>(() =>
-    dedupeWatchlist(getStoredWatchlist().map(normaliseWatchItem))
+    hasVault() ? [] : dedupeWatchlist(getStoredWatchlist().map(normaliseWatchItem))
   );
   const [streak] = useState(() => checkAndUpdateStreak());
   const stats = useMemo<UserStats>(
@@ -185,7 +189,7 @@ export default function App() {
 
   // Cloud merge
   useEffect(() => {
-    if (!account) return;
+    if (!account || locked) return;
     (async () => {
       try {
         const stamp = await pullCloudStamp(account.id);
@@ -198,7 +202,7 @@ export default function App() {
         if (stamp) setStoredStamp(account.id, stamp);
         setWatchlist((local) => {
           const merged = mergeWatchlists(local, cloud);
-          setStoredWatchlist(merged);
+          storeList(merged);
           lastPush.current = JSON.stringify(merged);
           return merged;
         });
@@ -206,12 +210,13 @@ export default function App() {
         flash('Could not load the saved library.');
       }
     })();
-  }, [account, flash]);
+  }, [account, flash, locked]);
 
   // A card carries only what a list response has: no episode count, no runtime,
   // no story. Fill those from the detail call once per title, and store it, so
   // every counter has a real total to work with.
   useEffect(() => {
+    if (locked) return;
     const needs = watchlist
       .filter((w) => {
         if (triedDetails.current.has(w.mediaId)) return false;
@@ -246,7 +251,7 @@ export default function App() {
                   known > 0 && progress >= known && x.status === 'watching' ? 'completed' : x.status,
               };
             });
-            setStoredWatchlist(next);
+            storeList(next);
             return next;
           });
         } catch {
@@ -257,11 +262,11 @@ export default function App() {
     return () => {
       alive = false;
     };
-  }, [watchlist.length]);
+  }, [watchlist.length, locked]);
 
   // Cloud push
   useEffect(() => {
-    if (!account) return;
+    if (!account || locked) return;
     const json = JSON.stringify(watchlist);
     if (json === lastPush.current) return;
     setSaveState('saving');
@@ -277,7 +282,7 @@ export default function App() {
         });
     }, 4000);
     return () => clearTimeout(t);
-  }, [watchlist, account, flash]);
+  }, [watchlist, account, flash, locked]);
 
   // Save before the tab goes away, so a change made a second ago is not lost.
   useEffect(() => {
@@ -294,6 +299,7 @@ export default function App() {
     };
     document.addEventListener('visibilitychange', flush);
     window.addEventListener('pagehide', flush);
+    window.addEventListener('pagehide', () => void flushVault());
     return () => {
       document.removeEventListener('visibilitychange', flush);
       window.removeEventListener('pagehide', flush);
@@ -334,9 +340,18 @@ export default function App() {
     }).catch(() => {});
   }, [account, profile, stats]);
 
+  /** The one place a list is written to this device. */
+  const storeList = (list: WatchlistItem[]): boolean => {
+    if (vaultActive()) {
+      saveVault(list);
+      return true;
+    }
+    return setStoredWatchlist(list);
+  };
+
   const persist = (list: WatchlistItem[]) => {
     setWatchlist(list);
-    if (!setStoredWatchlist(list)) {
+    if (!storeList(list)) {
       flash('Could not save on this device. Free up space, then try again.');
     }
   };
@@ -477,6 +492,18 @@ export default function App() {
       }
     } catch {}
   }, [consent]);
+
+  // The lock comes first: nothing renders until the vault is open.
+  if (locked) {
+    return (
+      <LockScreen
+        onUnlocked={(list) => {
+          setWatchlist(dedupeWatchlist(list.map(normaliseWatchItem)));
+          setLocked(false);
+        }}
+      />
+    );
+  }
 
   const navItems = [
     { id: 'discover' as Tab, label: 'Discover', icon: Compass },
@@ -782,6 +809,7 @@ export default function App() {
             )}
 
             {tab === 'profile' && (
+              <>
               <ProfilePage
                 name={profile?.name || (account ? emailToUsername(account.email) : 'Guest')}
                 handle={profile?.handle || ''}
@@ -793,6 +821,8 @@ export default function App() {
                 onLogin={() => setAuthOpen(true)}
                 onLogout={logout}
               />
+              <VaultCard list={watchlist} onFlash={flash} />
+              </>
             )}
 
             {tab === 'friends' && (

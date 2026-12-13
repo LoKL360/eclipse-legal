@@ -31,6 +31,28 @@ function fromB64(value: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
+export function bytesToB64(bytes: ArrayBuffer | Uint8Array): string {
+  return toB64(bytes);
+}
+
+export function b64ToBytes(value: string): Uint8Array<ArrayBuffer> {
+  return fromB64(value);
+}
+
+/** A random key for the data itself, so the passphrase is only a wrapper. */
+export async function makeDataKey(): Promise<{ key: CryptoKey; rawB64: string }> {
+  const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, [
+    'encrypt',
+    'decrypt',
+  ]);
+  const raw = await crypto.subtle.exportKey('raw', key);
+  return { key, rawB64: toB64(raw) };
+}
+
+export async function importDataKey(rawB64: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey('raw', fromB64(rawB64), 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+
 /** 16 random bytes, safe to store next to the ciphertext. */
 export function randomSalt(): string {
   return toB64(crypto.getRandomValues(new Uint8Array(16)));
