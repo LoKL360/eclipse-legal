@@ -582,3 +582,41 @@ in any app, and it is the code we would be writing from scratch.
 
 There is no reason to migrate today. There is a reason to keep the data layer
 behind `src/services/cloud.ts`: it is the only file that would change.
+---
+
+## 15. Background use and notifications
+
+Two separate things people mix together. One cannot be done in this build. The
+other can, but only when there is something worth sending.
+
+### Background use
+
+| Build | Can it work while closed? | What is needed |
+| --- | --- | --- |
+| Web app / PWA | **No** | Browsers stop the page when it is closed or hidden for a while. There is no permission to ask for. |
+| Android APK | Yes, with limits | A foreground service with a visible notification, the notification permission (Android 13+), and often a battery exemption the Play Store dislikes |
+
+So there is nothing to ask the user for in the web app. Any "allow background
+sync" switch there would be a lie. Sync happens when the app is open, and the
+save-on-close code already covers the last second.
+
+The honest promise stays: **open the app and it syncs.** Not "it syncs while
+you sleep".
+
+### Notifications
+
+- No notification is sent today, so there is nothing to switch off yet.
+- A browser can ask for permission, but the prompt should come **after** a switch
+  inside the app, when the user turns something on, never at first launch.
+- Sending a push needs one small sender: a Worker or an Edge Function that holds
+  the push key. That is the only new server piece, and it waits for a feature.
+- The first feature that deserves a notification is "your friend's backup is
+  ready", or the weekly percentage. Nothing before that.
+- Every switch starts **off**. One screen in Profile: "Nudges", with one toggle.
+
+### What to build, and when
+
+1. Nothing now. There is no feature to notify about.
+2. When the APK exists: ask for the notification permission with one plain
+   screen, and add the "Serve while open" switch that runs the local server.
+3. When a badge or backup needs a nudge: add the sender, then the toggle.
