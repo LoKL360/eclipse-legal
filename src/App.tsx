@@ -1,9 +1,7 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { MediaCategory, MediaItem, WatchlistItem, WatchStatus, UserStats } from './types/media';
-import { fetchCatalog } from './services/api';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MediaCategory, MediaItem, WatchlistItem, UserStats } from './types/media';
+import { fetchCatalog, searchMedia } from './services/api';
 import {
-  getStoredTheme,
-  setStoredTheme,
   getStoredWatchlist,
   setStoredWatchlist,
   checkAndUpdateStreak,
@@ -23,102 +21,56 @@ import { pullCloudLibrary, pushCloudLibrary, pullCloudStamp } from './services/c
 import {
   Profile,
   ensureProfile,
-  pushProfileStats,
-  searchProfiles,
+  listFriends,
   addFriend,
   removeFriend,
-  listFriends,
+  searchProfiles,
+  pushProfileStats,
 } from './services/friends';
-import { AuthModal } from './components/AuthModal';
-import { Tutorial } from './components/Tutorial';
-import { Navbar } from './components/Navbar';
-import { HeroZone } from './components/HeroZone';
-import { InfinityMatrix } from './components/InfinityMatrix';
-import { ConsentModal } from './components/ConsentModal';
-import { ProfilePanel } from './components/ProfilePanel';
-import { MediaDetailModal } from './components/MediaDetailModal';
-import { CommandPalette } from './components/CommandPalette';
-import { WatchlistDrawer } from './components/WatchlistDrawer';
-import { FriendsPanel } from './components/FriendsPanel';
-import { ToastContainer, ToastMessage } from './components/Toast';
+import { Onboarding } from './ui/Onboarding';
+import { AuthSheet } from './ui/AuthSheet';
+import { DetailDrawer } from './ui/DetailDrawer';
+import { ProfilePage } from './ui/ProfilePage';
+import {
+  Compass,
+  Library,
+  UserRound,
+  Users,
+  Search,
+  Plus,
+  Check,
+  Star,
+  Flame,
+  X,
+  Loader2,
+  LogOut,
+  ArrowRight,
+} from 'lucide-react';
 
-const TOUR_KEY = 'eclipse_tour_v1';
+type Tab = 'discover' | 'library' | 'profile' | 'friends';
+
 const CONSENT_KEY = 'eclipse_legal_consent_v1';
 
-/** Short, plain words instead of a database error. */
-function friendlyError(err: any): string {
-  const text = String(err?.message || err || '');
-  if (/foreign key|violates|row-level|permission|jwt|refresh token|not authenticated/i.test(text)) {
-    return 'Please log in again, then try once more.';
-  }
-  if (/duplicate|already exists/i.test(text)) return 'That person is already in your list.';
-  if (/network|fetch|failed to fetch|timeout/i.test(text)) {
-    return 'No connection. Check your network and try again.';
-  }
-  return text || 'Something went wrong. Please try again.';
+const CATEGORIES: { id: MediaCategory; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'movies', label: 'Movies' },
+  { id: 'series', label: 'Series' },
+  { id: 'anime', label: 'Anime' },
+  { id: 'kdrama', label: 'Asian Drama' },
+  { id: 'india', label: 'India' },
+];
+
+function useDebounced(value: string, ms = 400) {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return v;
 }
 
 export default function App() {
-  // Theme state (clean Light / Dark)
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => getStoredTheme());
-
-  useEffect(() => {
-    const root = document.documentElement;
-    if (theme === 'dark') root.classList.add('dark');
-    else root.classList.remove('dark');
-    setStoredTheme(theme);
-  }, [theme]);
-
-  // Catalog state (100% live from TMDB / AniList / MangaDex)
-  const [activeCategory, setActiveCategory] = useState<MediaCategory>('all');
-  // Indian regional language for the India tab (TMDB original-language code).
-  const [indiaLanguage, setIndiaLanguage] = useState<string>('all');
-  const [catalogItems, setCatalogItems] = useState<MediaItem[]>([]);
-  const [page, setPage] = useState<number>(1);
-  const [loadingCatalog, setLoadingCatalog] = useState<boolean>(true);
-  const [loadingMore, setLoadingMore] = useState<boolean>(false);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
-
-  // Watchlist & Stats
-  const [watchlist, setWatchlist] = useState<WatchlistItem[]>(() =>
-    getStoredWatchlist().map(normaliseWatchItem)
-  );
-  const [streakDays] = useState<number>(() => checkAndUpdateStreak());
-  const stats = useMemo<UserStats>(
-    () => calculateUserStats(watchlist, streakDays),
-    [watchlist, streakDays]
-  );
-
-  // Modals & Drawers
-  const [detailMedia, setDetailMedia] = useState<MediaItem | null>(null);
-  const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
-  const [isLibraryOpen, setIsLibraryOpen] = useState<boolean>(false);
-  const [toasts, setToasts] = useState<ToastMessage[]>([]);
-
-  // Account (Supabase login) and the saved copy of the library
-  const [account, setAccount] = useState<AccountUser | null>(null);
-  const [accountKnown, setAccountKnown] = useState<boolean>(false);
-  const [isAuthOpen, setIsAuthOpen] = useState<boolean>(false);
-  const [cloudState, setCloudState] = useState<string>('');
-  const lastPushRef = React.useRef<string>('');
-  const lastCloudStampRef = React.useRef<string | null>(null);
-  const cloudFlashRef = React.useRef<number | null>(null);
-
-  // Friends (public user ID, one-sided add)
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [friends, setFriends] = useState<Profile[]>([]);
-  const [isFriendsOpen, setIsFriendsOpen] = useState<boolean>(false);
-  const [isProfileOpen, setIsProfileOpen] = useState<boolean>(false);
-  const [friendsBusy, setFriendsBusy] = useState<boolean>(false);
-  const [friendsMessage, setFriendsMessage] = useState<string>('');
-  const [friendsError, setFriendsError] = useState<string>('');
-  const statsPushRef = React.useRef<string>('');
-
-  // Guided tour, shown once, openable from the help button
-  const [isTourOpen, setIsTourOpen] = useState<boolean>(false);
-
-  // First-launch acknowledgement. This is not a key to hidden streams.
-  const [hasConsent, setHasConsent] = useState<boolean>(() => {
+  const [consent, setConsent] = useState(() => {
     try {
       return localStorage.getItem(CONSENT_KEY) === 'yes';
     } catch {
@@ -126,673 +78,693 @@ export default function App() {
     }
   });
 
-  const acceptConsent = useCallback(() => {
-    setHasConsent(true);
-    try {
-      localStorage.setItem(CONSENT_KEY, 'yes');
-    } catch {}
-  }, []);
+  const [tab, setTab] = useState<Tab>('discover');
+  const [category, setCategory] = useState<MediaCategory>('all');
+  const [catalog, setCatalog] = useState<MediaItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  // Global Cmd+K / Ctrl+K search shortcut
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setIsSearchOpen((open) => !open);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
-
-  // Fetch catalog whenever activeCategory changes
-  useEffect(() => {
-    let cancelled = false;
-    setLoadingCatalog(true);
-    setCatalogError(null);
-    setPage(1);
-
-    fetchCatalog(activeCategory, 1, indiaLanguage)
-      .then((res) => {
-        if (!cancelled) {
-          setCatalogItems(res.items || []);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setCatalogError('Unable to reach media sources right now. Please try refreshing.');
-          setCatalogItems([]);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingCatalog(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeCategory, indiaLanguage]);
-
-  const handleLoadMore = useCallback(async () => {
-    const nextPage = page + 1;
-    setLoadingMore(true);
-    try {
-      const res = await fetchCatalog(activeCategory, nextPage, indiaLanguage);
-      setCatalogItems((prev) => {
-        const seen = new Set(prev.map((i) => i.id));
-        const additions = (res.items || []).filter((i) => !seen.has(i.id));
-        return [...prev, ...additions];
-      });
-      setPage(nextPage);
-    } catch {
-      // ignore transient pagination errors
-    } finally {
-      setLoadingMore(false);
-    }
-  }, [activeCategory, page, indiaLanguage]);
-
-  const showToast = useCallback((title: string, description?: string) => {
-    const id = Math.random().toString(36).slice(2, 9);
-    setToasts((prev) => [...prev.slice(-2), { id, title, description }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3000);
-  }, []);
-
-  const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
-
-  // Keep multiple open windows/tabs on the same device instantly aligned
-  useEffect(() => {
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === 'eclipse_watchlist_v3') {
-        setWatchlist(getStoredWatchlist().map(normaliseWatchItem));
-      } else if (e.key === 'eclipse_theme' && (e.newValue === 'light' || e.newValue === 'dark')) {
-        setTheme(e.newValue);
-      }
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, []);
-
-  // One short status line, then it goes away. No repeated messages.
-  const flashCloud = useCallback((message: string) => {
-    setCloudState(message);
-    if (cloudFlashRef.current) window.clearTimeout(cloudFlashRef.current);
-    cloudFlashRef.current = window.setTimeout(() => setCloudState(''), 4000);
-  }, []);
-
-  // Log in / log out, then merge this device's library with the saved one.
-  // A cheap timestamp read happens first, so the big row loads only when it changed.
-  const mergeCloud = useCallback(
-    async (user: AccountUser, force = false) => {
-      try {
-        const stamp = await pullCloudStamp(user.id);
-        if (!force && stamp && stamp === lastCloudStampRef.current) return;
-        if (!stamp) {
-          lastCloudStampRef.current = null;
-          return;
-        }
-        const cloud = await pullCloudLibrary(user.id);
-        lastCloudStampRef.current = stamp;
-        setWatchlist((local) => {
-          const merged = mergeWatchlists(local, cloud);
-          if (JSON.stringify(merged) === JSON.stringify(local)) return local;
-          setStoredWatchlist(merged);
-          lastPushRef.current = JSON.stringify(merged);
-          if (JSON.stringify(merged) !== JSON.stringify(cloud)) {
-            pushCloudLibrary(user.id, merged).catch(() => {});
-          }
-          return merged;
-        });
-      } catch (err: any) {
-        flashCloud(String(err?.message || 'Could not load your saved library.'));
-      }
-    },
-    [flashCloud]
+  const [watchlist, setWatchlist] = useState<WatchlistItem[]>(() =>
+    getStoredWatchlist().map(normaliseWatchItem)
+  );
+  const [streak] = useState(() => checkAndUpdateStreak());
+  const stats = useMemo<UserStats>(
+    () => calculateUserStats(watchlist, streak),
+    [watchlist, streak]
   );
 
+  const [query, setQuery] = useState('');
+  const debounced = useDebounced(query);
+  const [results, setResults] = useState<MediaItem[]>([]);
+  const [searching, setSearching] = useState(false);
+
+  const [selected, setSelected] = useState<MediaItem | null>(null);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [account, setAccount] = useState<AccountUser | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [friends, setFriends] = useState<Profile[]>([]);
+  const [friendCode, setFriendCode] = useState('');
+  const [friendMsg, setFriendMsg] = useState('');
+  const [toast, setToast] = useState('');
+
+  const lastPush = useRef('');
+  const lastStamp = useRef<string | null>(null);
+
+  const flash = useCallback((text: string) => {
+    setToast(text);
+    window.setTimeout(() => setToast(''), 2600);
+  }, []);
+
+  // Catalog
   useEffect(() => {
-    let active = true;
-    getCurrentAccount().then((user) => {
-      if (!active) return;
-      setAccount(user);
-      setAccountKnown(true);
-      if (user) mergeCloud(user, true);
-    });
-    const stop = watchAccount((user) => {
-      setAccount(user);
-      setAccountKnown(true);
-      lastPushRef.current = '';
-      lastCloudStampRef.current = null;
-      if (user) mergeCloud(user, true);
-      else setCloudState('');
-    });
+    let dead = false;
+    setLoading(true);
+    setError('');
+    fetchCatalog(category, 1, 'all')
+      .then((r) => !dead && setCatalog(r.items || []))
+      .catch(() => !dead && setError('Could not reach the catalog. Try again.'))
+      .finally(() => !dead && setLoading(false));
     return () => {
-      active = false;
+      dead = true;
+    };
+  }, [category]);
+
+  // Search
+  useEffect(() => {
+    if (!debounced.trim()) {
+      setResults([]);
+      return;
+    }
+    let dead = false;
+    setSearching(true);
+    searchMedia(debounced.trim(), category)
+      .then((r) => !dead && setResults(r))
+      .catch(() => !dead && setResults([]))
+      .finally(() => !dead && setSearching(false));
+    return () => {
+      dead = true;
+    };
+  }, [debounced, category]);
+
+  // Account
+  useEffect(() => {
+    let alive = true;
+    getCurrentAccount().then((u) => alive && setAccount(u));
+    const stop = watchAccount((u) => setAccount(u));
+    return () => {
+      alive = false;
       stop();
     };
-  }, [mergeCloud]);
+  }, []);
 
-  // Save only when the list really changed, once per pause.
+  // Cloud merge
+  useEffect(() => {
+    if (!account) return;
+    (async () => {
+      try {
+        const stamp = await pullCloudStamp(account.id);
+        if (stamp && stamp === lastStamp.current) return;
+        const cloud = await pullCloudLibrary(account.id);
+        lastStamp.current = stamp;
+        setWatchlist((local) => {
+          const merged = mergeWatchlists(local, cloud);
+          setStoredWatchlist(merged);
+          lastPush.current = JSON.stringify(merged);
+          return merged;
+        });
+      } catch {
+        flash('Could not load the saved library.');
+      }
+    })();
+  }, [account, flash]);
+
+  // Cloud push
   useEffect(() => {
     if (!account) return;
     const json = JSON.stringify(watchlist);
-    if (json === lastPushRef.current) return;
-    const timer = window.setTimeout(() => {
+    if (json === lastPush.current) return;
+    const t = setTimeout(() => {
       pushCloudLibrary(account.id, watchlist)
         .then(() => {
-          lastPushRef.current = json;
-          flashCloud('Saved');
+          lastPush.current = json;
         })
-        .catch(() => flashCloud('Could not save. Check your connection.'));
-    }, 1500);
-    return () => window.clearTimeout(timer);
-  }, [watchlist, account, flashCloud]);
+        .catch(() => flash('Could not save. Check your network.'));
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [watchlist, account, flash]);
 
-  // Pick up changes from another device. Cheap check on focus and every minute.
-  useEffect(() => {
-    if (!account) return;
-    const check = () => {
-      if (document.visibilityState === 'visible') mergeCloud(account);
-    };
-    window.addEventListener('focus', check);
-    document.addEventListener('visibilitychange', check);
-    const timer = window.setInterval(check, 60000);
-    return () => {
-      window.removeEventListener('focus', check);
-      document.removeEventListener('visibilitychange', check);
-      window.clearInterval(timer);
-    };
-  }, [account, mergeCloud]);
-
-  // Make the public user ID once, then load the friend list.
+  // Profile + friends
   useEffect(() => {
     if (!account) {
       setProfile(null);
       setFriends([]);
       return;
     }
-    let active = true;
+    let alive = true;
     (async () => {
       try {
-        const name = emailToUsername(account.email) || 'Reader';
-        const made = await ensureProfile(account.id, name);
-        if (!active) return;
+        const made = await ensureProfile(account.id, emailToUsername(account.email) || 'Viewer');
+        if (!alive) return;
         setProfile(made);
         setFriends(await listFriends(account.id));
-      } catch (err: any) {
-        if (active) setFriendsError(friendlyError(err));
+      } catch {
+        /* ignore */
       }
     })();
     return () => {
-      active = false;
+      alive = false;
     };
   }, [account]);
 
-  // Send my numbers to my profile, only when they change.
   useEffect(() => {
     if (!account || !profile) return;
-    const payload = {
+    pushProfileStats(account.id, {
       name: profile.name,
       hours: stats.totalHoursWatched,
       episodes: stats.episodesWatched,
       chapters: stats.chaptersRead,
       completed: stats.completedCount,
-    };
-    const json = JSON.stringify(payload);
-    if (json === statsPushRef.current) return;
-    const timer = window.setTimeout(() => {
-      pushProfileStats(account.id, payload)
-        .then(() => {
-          statsPushRef.current = json;
-        })
-        .catch(() => {});
-    }, 2000);
-    return () => window.clearTimeout(timer);
+    }).catch(() => {});
   }, [account, profile, stats]);
 
-  // Show the guided tour on the first visit, after the notice is accepted.
-  useEffect(() => {
-    if (!hasConsent) return;
-    let seen = true;
-    try {
-      seen = localStorage.getItem(TOUR_KEY) === 'done';
-    } catch {}
-    if (seen) return;
-    const timer = window.setTimeout(() => setIsTourOpen(true), 1200);
-    return () => window.clearTimeout(timer);
-  }, [hasConsent]);
+  const persist = (list: WatchlistItem[]) => {
+    setWatchlist(list);
+    setStoredWatchlist(list);
+  };
 
-  const closeTour = useCallback(() => {
-    setIsTourOpen(false);
-    try {
-      localStorage.setItem(TOUR_KEY, 'done');
-    } catch {}
-  }, []);
+  const addOrUpdate = (item: WatchlistItem) => {
+    const next = [item, ...watchlist.filter((w) => w.mediaId !== item.mediaId)];
+    persist(next);
+    flash('Library updated');
+  };
 
-  const handleLogout = useCallback(async () => {
+  const remove = (id: string) => {
+    persist(watchlist.filter((w) => w.mediaId !== id));
+    flash('Removed');
+  };
+
+  const toggleAdd = (media: MediaItem) => {
+    const found = watchlist.find((w) => w.mediaId === media.id);
+    if (found) {
+      remove(media.id);
+      return;
+    }
+    addOrUpdate({
+      mediaId: media.id,
+      media,
+      status: 'watching',
+      progress: 0,
+      total: getKnownTotal(media) || 1,
+      lastWatched: new Date().toISOString(),
+    });
+  };
+
+  const bump = (mediaId: string, delta: number, fallback: MediaItem) => {
+    const existing = watchlist.find((w) => w.mediaId === mediaId);
+    const media = existing?.media || fallback;
+    const total = getKnownTotal(media);
+    const progress = Math.max(0, (existing?.progress || 0) + delta);
+    const done = total > 0 && progress >= total;
+    addOrUpdate({
+      mediaId,
+      media,
+      status: done ? 'completed' : progress > 0 ? 'watching' : existing?.status || 'watching',
+      progress: total > 0 ? Math.min(total, progress) : progress,
+      total: total || Math.max(progress, 1),
+      score: existing?.score,
+      lastWatched: new Date().toISOString(),
+      completedAt: done ? new Date().toISOString() : undefined,
+    });
+  };
+
+  const logout = async () => {
     await signOutAccount();
-    lastPushRef.current = '';
-    lastCloudStampRef.current = null;
-    statsPushRef.current = '';
-    flashCloud('Logged out. This device keeps your library.');
-  }, [flashCloud]);
+    lastPush.current = '';
+    lastStamp.current = null;
+    flash('Logged out. This device keeps the library.');
+  };
 
-  const handleAddFriend = useCallback(
-    async (query: string) => {
-      if (!account) {
-        setFriendsError('Log in first.');
+  const addFriendByCode = async () => {
+    if (!account) {
+      setAuthOpen(true);
+      return;
+    }
+    setFriendMsg('');
+    try {
+      const found = await searchProfiles(friendCode);
+      if (!found.length) {
+        setFriendMsg('No user with that ID.');
         return;
       }
-      setFriendsBusy(true);
-      setFriendsError('');
-      setFriendsMessage('');
-      try {
-        const found = await searchProfiles(query);
-        if (found.length === 0) {
-          setFriendsError('No person with that ID. Check the letters and try again.');
-          return;
-        }
-        const typed = query.trim().toUpperCase();
-        const target =
-          found.find((p) => p.handle.toUpperCase() === typed) ||
-          found.find((p) => p.handle.toUpperCase().replace('-', '') === typed.replace('-', '')) ||
-          found[0];
-        if (target.userId === account.id) {
-          setFriendsError('That is your own user ID.');
-          return;
-        }
-        await addFriend(account.id, target.userId);
-        setFriends(await listFriends(account.id));
-        setFriendsMessage(`${target.name} added.`);
-      } catch (err: any) {
-        setFriendsError(friendlyError(err));
-      } finally {
-        setFriendsBusy(false);
+      if (found[0].userId === account.id) {
+        setFriendMsg('That is your own ID.');
+        return;
       }
-    },
-    [account]
-  );
-
-  const handleRemoveFriend = useCallback(
-    async (userId: string) => {
-      if (!account) return;
-      setFriendsBusy(true);
-      setFriendsError('');
-      try {
-        await removeFriend(account.id, userId);
-        setFriends(await listFriends(account.id));
-        setFriendsMessage('Friend removed.');
-      } catch (err: any) {
-        setFriendsError(friendlyError(err));
-      } finally {
-        setFriendsBusy(false);
-      }
-    },
-    [account]
-  );
-
-  const handleSaveProfileName = useCallback(
-    async (name: string) => {
-      if (!account || !profile) return;
-      const clean = name.trim().slice(0, 24) || profile.name;
-      if (clean === profile.name) return;
-      setProfile({ ...profile, name: clean });
-      statsPushRef.current = '';
-      await pushProfileStats(account.id, {
-        name: clean,
-        hours: stats.totalHoursWatched,
-        episodes: stats.episodesWatched,
-        chapters: stats.chaptersRead,
-        completed: stats.completedCount,
-      }).catch(() => {});
-    },
-    [account, profile, stats]
-  );
-
-  const refreshFriends = useCallback(async () => {
-    if (!account) return;
-    setFriendsBusy(true);
-    setFriendsError('');
-    try {
+      await addFriend(account.id, found[0].userId);
       setFriends(await listFriends(account.id));
-    } catch (err: any) {
-      setFriendsError(friendlyError(err));
-    } finally {
-      setFriendsBusy(false);
+      setFriendCode('');
+      setFriendMsg('Friend added.');
+    } catch (e: any) {
+      setFriendMsg(String(e?.message || 'Could not add.'));
     }
-  }, [account]);
+  };
 
-  const handleSaveWatchlist = useCallback(
-    (item: WatchlistItem) => {
-      setWatchlist((prev) => {
-        const idx = prev.findIndex((w) => w.mediaId === item.mediaId);
-        const updated =
-          idx !== -1
-            ? [item, ...prev.filter((_, i) => i !== idx)]
-            : [item, ...prev];
-        setStoredWatchlist(updated);
-        return updated;
-      });
-      showToast('Saved to Library', item.media.title);
-    },
-    [showToast]
+  const featured = useMemo(
+    () => catalog.find((m) => m.backdrop && m.description) || catalog[0],
+    [catalog]
   );
 
-  const handleRemoveFromWatchlist = useCallback(
-    (mediaId: string) => {
-      setWatchlist((prev) => {
-        const found = prev.find((w) => w.mediaId === mediaId);
-        const updated = prev.filter((w) => w.mediaId !== mediaId);
-        setStoredWatchlist(updated);
-        if (found) showToast('Removed from Library', found.media.title);
-        return updated;
-      });
-    },
-    [showToast]
-  );
+  const shown = query.trim() ? results : catalog;
 
-  const handleToggleWatchlist = useCallback(
-    (media: MediaItem, forceStatus?: WatchStatus) => {
-      setWatchlist((prev) => {
-        const existing = prev.find((w) => w.mediaId === media.id);
-        if (existing && !forceStatus) {
-          const updated = prev.filter((w) => w.mediaId !== media.id);
-          setStoredWatchlist(updated);
-          showToast('Removed from Library', media.title);
-          return updated;
-        }
-        const total = getKnownTotal(media);
-        const entry: WatchlistItem = {
-          mediaId: media.id,
-          media,
-          status: forceStatus || 'watching',
-          progress: existing?.progress ?? 0,
-          season: existing?.season ?? 1,
-          total: total || Math.max(existing?.progress ?? 0, 1),
-          lastWatched: new Date().toISOString(),
-        };
-        const updated = [entry, ...prev.filter((w) => w.mediaId !== media.id)];
-        setStoredWatchlist(updated);
-        showToast('Added to Library', media.title);
-        return updated;
-      });
-    },
-    [showToast]
-  );
+  const accept = () => {
+    setConsent(true);
+    try {
+      localStorage.setItem(CONSENT_KEY, 'yes');
+    } catch {}
+  };
 
-  const handleUpdateProgress = useCallback(
-    (mediaId: string, delta: number, absoluteProgress?: number, season?: number, fallbackMedia?: MediaItem) => {
-      setWatchlist((prev) => {
-        const idx = prev.findIndex((w) => w.mediaId === mediaId);
-        const existing = idx !== -1 ? prev[idx] : null;
-        const media = existing?.media || fallbackMedia || catalogItems.find((m) => m.id === mediaId);
-        if (!media) return prev;
-
-        // 0 here means the source did not say how many episodes there are. Then
-        // the counter must not stop at 1 and fake a completion.
-        const knownTotal = getKnownTotal(media);
-        let nextProgress =
-          typeof absoluteProgress === 'number'
-            ? Math.max(0, Math.floor(absoluteProgress))
-            : Math.max(0, (existing?.progress ?? 0) + delta);
-        if (knownTotal > 0) nextProgress = Math.min(knownTotal, nextProgress);
-
-        const isCompleted = knownTotal > 0 && nextProgress >= knownTotal;
-        const updatedItem: WatchlistItem = {
-          mediaId,
-          media,
-          status: isCompleted
-            ? 'completed'
-            : nextProgress > 0
-            ? 'watching'
-            : existing?.status || 'watching',
-          progress: nextProgress,
-          season: season ?? existing?.season ?? 1,
-          total: knownTotal > 0 ? knownTotal : Math.max(nextProgress, 1),
-          score: existing?.score,
-          notes: existing?.notes,
-          lastWatched: new Date().toISOString(),
-          completedAt: isCompleted ? new Date().toISOString() : existing?.completedAt,
-        };
-
-        const updated = [updatedItem, ...prev.filter((w) => w.mediaId !== mediaId)];
-        setStoredWatchlist(updated);
-        return updated;
-      });
-    },
-    [catalogItems]
-  );
-
-  /** Finish a title in one click, even when the source does not give a total. */
-  const handleMarkCompleted = useCallback(
-    (mediaId: string) => {
-      setWatchlist((prev) => {
-        const existing = prev.find((w) => w.mediaId === mediaId);
-        if (!existing) return prev;
-        const known = getKnownTotal(existing.media);
-        const finalProgress = known > 0 ? known : Math.max(existing.progress, 1);
-        if (existing.status === 'completed' && existing.progress === finalProgress) {
-          showToast('Already finished', existing.media.title);
-          return prev;
-        }
-        const updatedItem: WatchlistItem = {
-          ...existing,
-          status: 'completed',
-          progress: finalProgress,
-          total: finalProgress,
-          lastWatched: new Date().toISOString(),
-          completedAt: new Date().toISOString(),
-        };
-        const updated = [updatedItem, ...prev.filter((w) => w.mediaId !== mediaId)];
-        setStoredWatchlist(updated);
-        showToast('Marked as finished', existing.media.title);
-        return updated;
-      });
-    },
-    [showToast]
-  );
-
-  // No player and no streams. A play click opens the title details.
-  const handlePlayMedia = useCallback((media: MediaItem) => {
-    setDetailMedia(media);
-  }, []);
-
-  // Pick a clean hero spotlight with a real backdrop
-  const featuredItem = useMemo(() => {
-    return (
-      catalogItems.find((item) => Boolean(item.backdrop && item.description)) ||
-      catalogItems[0] ||
-      null
-    );
-  }, [catalogItems]);
+  const navItems = [
+    { id: 'discover' as Tab, label: 'Discover', icon: Compass },
+    { id: 'library' as Tab, label: 'Library', icon: Library },
+    { id: 'profile' as Tab, label: 'Profile', icon: UserRound },
+    { id: 'friends' as Tab, label: 'Friends', icon: Users },
+  ];
 
   return (
-    <div className="min-h-screen bg-white dark:bg-zinc-950 text-zinc-950 dark:text-zinc-50 flex flex-col transition-colors">
-      <Navbar
-        activeCategory={activeCategory}
-        onSelectCategory={setActiveCategory}
-        onOpenSearch={() => setIsSearchOpen(true)}
-        onOpenLibrary={() => setIsLibraryOpen(true)}
-        watchlistCount={watchlist.length}
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-        indiaLanguage={indiaLanguage}
-        onSelectIndiaLanguage={setIndiaLanguage}
-        onOpenFriends={() => setIsFriendsOpen(true)}
-        hasFriends={friends.length > 0}
-        onOpenAuth={() => setIsProfileOpen(true)}
-        accountEmail={account?.email || ''}
-        onOpenHelp={() => setIsTourOpen(true)}
-      />
+    <div className="min-h-screen bg-ink text-white">
+      {!consent && <Onboarding onAccept={accept} />}
 
-      {accountKnown && !account && (
-        <div className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60">
-          <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-2 flex items-center justify-between gap-3 text-[11px] sm:text-xs text-zinc-600 dark:text-zinc-300">
-            <span>
-              Your library is saved in this browser only. Log in to keep it on every device.
-            </span>
+      <div className="flex">
+        {/* Desktop rail */}
+        <aside className="hidden lg:flex fixed left-0 top-0 h-screen w-20 flex-col items-center py-6 border-r border-line bg-panel/60 z-30">
+          <div className="w-10 h-10 rounded-xl bg-lime text-ink grid place-items-center font-display font-black text-lg">
+            E
+          </div>
+          <nav className="mt-10 flex flex-col gap-2">
+            {navItems.map((n) => (
+              <button
+                key={n.id}
+                onClick={() => setTab(n.id)}
+                title={n.label}
+                className={`w-11 h-11 rounded-xl grid place-items-center cursor-pointer transition ${
+                  tab === n.id ? 'bg-lime text-ink' : 'text-mist hover:text-white hover:bg-panel2'
+                }`}
+              >
+                <n.icon className="w-5 h-5" />
+              </button>
+            ))}
+          </nav>
+          <div className="mt-auto">
             <button
-              onClick={() => setIsAuthOpen(true)}
-              className="shrink-0 h-7 px-3 rounded-md bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-[11px] font-semibold cursor-pointer"
+              onClick={() => (account ? logout() : setAuthOpen(true))}
+              title={account ? 'Log out' : 'Log in'}
+              className="w-11 h-11 rounded-xl grid place-items-center text-mist hover:text-white hover:bg-panel2 cursor-pointer"
             >
-              Log in
+              {account ? <LogOut className="w-5 h-5" /> : <UserRound className="w-5 h-5" />}
             </button>
           </div>
-        </div>
-      )}
+        </aside>
 
-      {account && cloudState && (
-        <div className="border-b border-zinc-200 dark:border-zinc-800 bg-emerald-50/60 dark:bg-emerald-500/5">
-          <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-1.5 text-[11px] text-emerald-700 dark:text-emerald-400">
-            {cloudState}
-          </div>
-        </div>
-      )}
-
-      <main className="flex-1 pb-16">
-        <HeroZone
-          activeCategory={activeCategory}
-          watchlist={watchlist}
-          featuredItem={featuredItem}
-          loading={loadingCatalog}
-          onPlayMedia={handlePlayMedia}
-          onOpenDetails={setDetailMedia}
-          onUpdateProgress={(id, delta) => handleUpdateProgress(id, delta)}
-        />
-
-        {catalogError && (
-          <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-4">
-            <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-xs text-zinc-600 dark:text-zinc-300">
-              {catalogError}
+        {/* Main */}
+        <main className="flex-1 lg:pl-20 pb-20 lg:pb-0">
+          {/* Top bar */}
+          <header className="sticky top-0 z-20 glass border-b border-line">
+            <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center gap-3">
+              <div className="lg:hidden w-8 h-8 rounded-lg bg-lime text-ink grid place-items-center font-display font-black">
+                E
+              </div>
+              <div className="flex-1 max-w-md relative">
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-mist" />
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search movies, series, anime..."
+                  className="w-full h-10 pl-9 pr-9 rounded-xl bg-panel border border-line text-sm outline-none focus:border-lime/50"
+                />
+                {searching && (
+                  <Loader2 className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-mist" />
+                )}
+                {query && !searching && (
+                  <button
+                    onClick={() => setQuery('')}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-mist cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+              <div className="hidden sm:flex items-center gap-2 text-xs text-mist">
+                <Flame className="w-4 h-4 text-lime" />
+                {stats.streakDays}-day streak
+              </div>
             </div>
-          </div>
-        )}
+          </header>
 
-        <InfinityMatrix
-          items={catalogItems}
-          watchlist={watchlist}
-          activeCategory={activeCategory}
-          loading={loadingCatalog}
-          loadingMore={loadingMore}
-          onLoadMore={handleLoadMore}
-          onPlayMedia={handlePlayMedia}
-          onOpenDetails={setDetailMedia}
-          onToggleWatchlist={handleToggleWatchlist}
-        />
-      </main>
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5">
+            {/* Category chips */}
+            {(tab === 'discover' || tab === 'library') && (
+              <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                {CATEGORIES.map((c) => (
+                  <button
+                    key={c.id}
+                    onClick={() => setCategory(c.id)}
+                    className={`shrink-0 h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer ${
+                      category === c.id
+                        ? 'bg-white text-ink'
+                        : 'bg-panel border border-line text-mist hover:text-white'
+                    }`}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
-      <footer className="border-t border-zinc-200 dark:border-zinc-800 py-8 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-[1400px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-500 dark:text-zinc-400">
-          <div className="flex items-center gap-2 font-medium text-zinc-700 dark:text-zinc-300">
-            Eclipse Stream
-            {account && <span className="font-normal opacity-70">· {emailToUsername(account.email)}</span>}
+            {tab === 'discover' && (
+              <div className="mt-4 animate-rise">
+                {error && (
+                  <div className="mb-4 rounded-xl border border-line bg-panel p-4 text-sm text-mist">{error}</div>
+                )}
+
+                {featured && !query && (
+                  <section className="relative overflow-hidden rounded-2xl border border-line">
+                    <div className="absolute inset-0">
+                      {featured.backdrop ? (
+                        <img src={featured.backdrop} alt="" className="w-full h-full object-cover" />
+                      ) : (
+                        <div className="w-full h-full bg-gradient-to-br from-violet/40 to-panel" />
+                      )}
+                      <div className="absolute inset-0 bg-gradient-to-r from-ink via-ink/80 to-transparent" />
+                      <div className="absolute inset-0 bg-gradient-to-t from-ink via-transparent to-transparent" />
+                    </div>
+                    <div className="relative p-6 sm:p-10 max-w-xl">
+                      <p className="text-[10px] uppercase tracking-[0.3em] text-lime">Spotlight</p>
+                      <h1 className="mt-3 text-3xl sm:text-5xl font-display font-bold leading-[1.02]">
+                        {featured.title}
+                      </h1>
+                      <div className="mt-3 flex items-center gap-3 text-xs text-mist font-mono">
+                        <span>{featured.year}</span>
+                        {featured.score && featured.score !== 'NR' && (
+                          <span className="inline-flex items-center gap-1 text-lime">
+                            <Star className="w-3 h-3 fill-current" /> {featured.score}
+                          </span>
+                        )}
+                        <span className="capitalize">{featured.category}</span>
+                      </div>
+                      <p className="mt-3 text-sm text-mist leading-relaxed line-clamp-3">
+                        {featured.description}
+                      </p>
+                      <div className="mt-5 flex gap-2">
+                        <button
+                          onClick={() => setSelected(featured)}
+                          className="h-10 px-5 rounded-xl bg-lime text-ink text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+                        >
+                          View details <ArrowRight className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => toggleAdd(featured)}
+                          className="h-10 px-4 rounded-xl border border-line bg-panel/70 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+                        >
+                          {watchlist.some((w) => w.mediaId === featured.id) ? (
+                            <>
+                              <Check className="w-4 h-4 text-lime" /> In library
+                            </>
+                          ) : (
+                            <>
+                              <Plus className="w-4 h-4" /> Add
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+                )}
+
+                <div className="mt-6 flex items-center justify-between">
+                  <h2 className="text-sm font-semibold">
+                    {query ? `Results for “${query}”` : 'Trending now'}
+                  </h2>
+                  <span className="text-[11px] text-mist">{shown.length} titles</span>
+                </div>
+
+                {loading ? (
+                  <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                    {Array.from({ length: 10 }).map((_, i) => (
+                      <div key={i} className="aspect-[2/3] rounded-xl bg-panel animate-pulse" />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                    {shown.map((m) => (
+                      <MediaCard
+                        key={m.id}
+                        media={m}
+                        inLibrary={watchlist.some((w) => w.mediaId === m.id)}
+                        onOpen={() => setSelected(m)}
+                        onAdd={() => toggleAdd(m)}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                {!loading && shown.length === 0 && (
+                  <p className="mt-10 text-center text-sm text-mist">Nothing found.</p>
+                )}
+              </div>
+            )}
+
+            {tab === 'library' && (
+              <div className="mt-4 animate-rise">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold">Your library</h2>
+                  <span className="text-[11px] text-mist">{watchlist.length} titles</span>
+                </div>
+                {watchlist.length === 0 ? (
+                  <div className="mt-6 rounded-2xl border border-dashed border-line p-10 text-center">
+                    <p className="text-sm text-mist">Your library is empty.</p>
+                    <button
+                      onClick={() => setTab('discover')}
+                      className="mt-3 h-9 px-4 rounded-lg bg-lime text-ink text-xs font-bold cursor-pointer"
+                    >
+                      Find something
+                    </button>
+                  </div>
+                ) : (
+                  <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {watchlist.map((w) => (
+                      <div
+                        key={w.mediaId}
+                        className="rounded-xl border border-line bg-panel p-3 flex items-center gap-3"
+                      >
+                        <button
+                          onClick={() => setSelected(w.media)}
+                          className="w-12 h-16 rounded-lg overflow-hidden bg-panel2 shrink-0 cursor-pointer"
+                        >
+                          {w.media.poster && (
+                            <img src={w.media.poster} alt="" className="w-full h-full object-cover" />
+                          )}
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <button
+                            onClick={() => setSelected(w.media)}
+                            className="text-sm font-semibold truncate block text-left hover:text-lime cursor-pointer"
+                          >
+                            {w.media.title}
+                          </button>
+                          <p className="text-[11px] text-mist capitalize mt-0.5">
+                            {w.status.replace(/_/g, ' ')} · {w.progress}
+                            {w.total ? `/${w.total}` : ''}
+                          </p>
+                          <div className="mt-2 flex gap-1.5">
+                            <button
+                              onClick={() => bump(w.mediaId, -1, w.media)}
+                              className="w-7 h-7 rounded-md border border-line grid place-items-center text-xs cursor-pointer"
+                            >
+                              −
+                            </button>
+                            <button
+                              onClick={() => bump(w.mediaId, 1, w.media)}
+                              className="w-7 h-7 rounded-md border border-line grid place-items-center text-xs cursor-pointer"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                        {w.score ? (
+                          <span className="text-[11px] font-mono text-lime inline-flex items-center gap-1">
+                            <Star className="w-3 h-3 fill-current" /> {w.score}
+                          </span>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {tab === 'profile' && (
+              <ProfilePage
+                name={profile?.name || (account ? emailToUsername(account.email) : 'Guest')}
+                handle={profile?.handle || ''}
+                stats={stats}
+                watchlist={watchlist}
+                signedIn={Boolean(account)}
+                onOpenTitle={setSelected}
+                onLogin={() => setAuthOpen(true)}
+                onLogout={logout}
+              />
+            )}
+
+            {tab === 'friends' && (
+              <div className="mt-2 animate-rise">
+                <h2 className="text-sm font-semibold">Friends</h2>
+                <p className="text-xs text-mist mt-1">Add a person with their public ID.</p>
+
+                {account && profile && (
+                  <div className="mt-4 rounded-xl border border-line bg-panel p-4 flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-[10px] uppercase tracking-widest text-mist">Your ID</p>
+                      <p className="font-mono text-sm mt-1">{profile.handle}</p>
+                    </div>
+                    <button
+                      onClick={() => {
+                        navigator.clipboard?.writeText(profile.handle);
+                        flash('ID copied');
+                      }}
+                      className="h-9 px-3 rounded-lg bg-lime text-ink text-xs font-bold cursor-pointer"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                )}
+
+                <div className="mt-3 flex gap-2">
+                  <input
+                    value={friendCode}
+                    onChange={(e) => setFriendCode(e.target.value)}
+                    placeholder="ECL-XXXXXX"
+                    className="flex-1 h-10 px-3 rounded-xl bg-panel border border-line text-sm font-mono outline-none focus:border-lime/50"
+                  />
+                  <button
+                    onClick={addFriendByCode}
+                    className="h-10 px-4 rounded-xl bg-lime text-ink text-xs font-bold cursor-pointer"
+                  >
+                    Add
+                  </button>
+                </div>
+                {friendMsg && <p className="mt-2 text-xs text-mist">{friendMsg}</p>}
+
+                <div className="mt-5 space-y-2">
+                  {friends.length === 0 && (
+                    <p className="text-sm text-mist">No friends yet.</p>
+                  )}
+                  {friends.map((f) => (
+                    <div
+                      key={f.userId}
+                      className="rounded-xl border border-line bg-panel p-3 flex items-center gap-3"
+                    >
+                      <div className="w-9 h-9 rounded-lg bg-panel2 grid place-items-center text-sm font-bold">
+                        {f.name.charAt(0)}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold truncate">{f.name}</p>
+                        <p className="text-[10px] text-mist font-mono">{f.handle}</p>
+                      </div>
+                      <div className="text-right text-[10px] text-mist font-mono">
+                        {f.hours}h · {f.episodes} ep
+                      </div>
+                      <button
+                        onClick={async () => {
+                          if (!account) return;
+                          await removeFriend(account.id, f.userId);
+                          setFriends(await listFriends(account.id));
+                        }}
+                        className="text-mist hover:text-rose-400 cursor-pointer"
+                        aria-label="Remove friend"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
-          <div className="flex items-center gap-6">
+        </main>
+      </div>
+
+      {/* Mobile bottom nav */}
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 glass border-t border-line">
+        <div className="grid grid-cols-4">
+          {navItems.map((n) => (
             <button
-              onClick={() => setIsTourOpen(true)}
-              className="hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer"
+              key={n.id}
+              onClick={() => setTab(n.id)}
+              className={`h-16 flex flex-col items-center justify-center gap-1 text-[10px] font-semibold cursor-pointer ${
+                tab === n.id ? 'text-lime' : 'text-mist'
+              }`}
             >
-              How to use
+              <n.icon className="w-5 h-5" />
+              {n.label}
             </button>
-            <button
-              onClick={() => setIsFriendsOpen(true)}
-              className="hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer"
-            >
-              Friends
-            </button>
-            <button
-              onClick={() => setIsSearchOpen(true)}
-              className="hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer"
-            >
-              Search
-            </button>
-            <button
-              onClick={() => setIsLibraryOpen(true)}
-              className="hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer"
-            >
-              Library
-            </button>
-            <button
-              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-              className="hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer"
-            >
-              {theme === 'dark' ? 'Light Theme' : 'Dark Theme'}
-            </button>
-          </div>
+          ))}
         </div>
-      </footer>
+      </nav>
 
-      {detailMedia && (
-        <MediaDetailModal
-          media={detailMedia}
-          watchlistItem={watchlist.find((w) => w.mediaId === detailMedia.id)}
-          onClose={() => setDetailMedia(null)}
-          onSelectMedia={setDetailMedia}
-          onPlayMedia={handlePlayMedia}
-          onSaveWatchlist={handleSaveWatchlist}
-          onRemoveFromWatchlist={handleRemoveFromWatchlist}
+      {selected && (
+        <DetailDrawer
+          media={selected}
+          item={watchlist.find((w) => w.mediaId === selected.id)}
+          onClose={() => setSelected(null)}
+          onSave={(item) => {
+            addOrUpdate(item);
+            setSelected(null);
+          }}
+          onRemove={remove}
+          onProgress={bump}
         />
       )}
 
-      <CommandPalette
-        isOpen={isSearchOpen}
-        onClose={() => setIsSearchOpen(false)}
-        onPlayMedia={handlePlayMedia}
-        onOpenDetails={setDetailMedia}
-        onSelectCategory={setActiveCategory}
-      />
+      {authOpen && (
+        <AuthSheet
+          onClose={() => setAuthOpen(false)}
+          onDone={() => {
+            setAuthOpen(false);
+            flash('Logged in');
+          }}
+        />
+      )}
 
-      <WatchlistDrawer
-        isOpen={isLibraryOpen}
-        onClose={() => setIsLibraryOpen(false)}
-        watchlist={watchlist}
-        stats={stats}
-        onPlayMedia={handlePlayMedia}
-        onOpenDetails={setDetailMedia}
-        onUpdateProgress={(id, delta) => handleUpdateProgress(id, delta)}
-        onMarkCompleted={handleMarkCompleted}
-        onRemoveItem={handleRemoveFromWatchlist}
-      />
-
-      <FriendsPanel
-        isOpen={isFriendsOpen}
-        onClose={() => setIsFriendsOpen(false)}
-        profile={profile}
-        friends={friends}
-        busy={friendsBusy}
-        message={friendsMessage}
-        error={friendsError}
-        onAdd={handleAddFriend}
-        onRemove={handleRemoveFriend}
-        onRefresh={refreshFriends}
-        onSaveName={handleSaveProfileName}
-      />
-
-      <AuthModal
-        isOpen={isAuthOpen}
-        onClose={() => setIsAuthOpen(false)}
-        accountName={account ? emailToUsername(account.email) : ''}
-        onLogout={handleLogout}
-      />
-
-      <Tutorial isOpen={isTourOpen} onClose={closeTour} />
-
-      <ProfilePanel
-        isOpen={isProfileOpen}
-        onClose={() => setIsProfileOpen(false)}
-        name={profile?.name || (account ? emailToUsername(account.email) : 'Guest')}
-        handle={profile?.handle || ''}
-        stats={stats}
-        watchlist={watchlist}
-        onLogout={account ? handleLogout : undefined}
-      />
-
-      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
-
-      {!hasConsent && <ConsentModal onAccept={acceptConsent} />}
+      {toast && (
+        <div className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-[80] px-4 py-2.5 rounded-xl bg-panel border border-line text-xs shadow-xl animate-rise">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }
+
+const MediaCard: React.FC<{
+  media: MediaItem;
+  inLibrary: boolean;
+  onOpen: () => void;
+  onAdd: () => void;
+}> = ({ media, inLibrary, onOpen, onAdd }) => (
+  <div className="group relative">
+    <button
+      onClick={onOpen}
+      className="w-full aspect-[2/3] rounded-xl overflow-hidden border border-line bg-panel cursor-pointer"
+    >
+      {media.poster ? (
+        <img
+          src={media.poster}
+          alt={media.title}
+          loading="lazy"
+          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+        />
+      ) : (
+        <div className="w-full h-full grid place-items-center text-3xl font-display font-bold text-mist bg-gradient-to-br from-violet/20 to-panel">
+          {media.title.charAt(0)}
+        </div>
+      )}
+    </button>
+    <button
+      onClick={(e) => {
+        e.stopPropagation();
+        onAdd();
+      }}
+      aria-label={inLibrary ? 'Remove from library' : 'Add to library'}
+      className={`absolute top-2 right-2 w-7 h-7 rounded-lg grid place-items-center backdrop-blur-sm cursor-pointer ${
+        inLibrary ? 'bg-lime text-ink' : 'bg-black/50 text-white hover:bg-lime hover:text-ink'
+      }`}
+    >
+      {inLibrary ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+    </button>
+    <button onClick={onOpen} className="block w-full text-left mt-2 cursor-pointer">
+      <p className="text-xs font-semibold truncate group-hover:text-lime">{media.title}</p>
+      <p className="text-[10px] text-mist font-mono">
+        {media.year} {media.score && media.score !== 'NR' ? `· ★ ${media.score}` : ''}
+      </p>
+    </button>
+  </div>
+);
