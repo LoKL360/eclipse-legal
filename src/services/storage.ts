@@ -78,6 +78,65 @@ export function mergeWatchlists(local: WatchlistItem[], remote: WatchlistItem[])
   );
 }
 
+/**
+ * Title details (cast, seasons, reviews) change slowly. Keep them for a week so
+ * one open does not mean one more API call, and so the drawer opens at once.
+ */
+const DETAILS_KEY = 'eclipse_details_v1';
+const DETAILS_TTL = 7 * 24 * 60 * 60 * 1000;
+const DETAILS_MAX = 150;
+
+type DetailsCache = Record<string, { at: number; item: MediaItem }>;
+
+function readDetails(): DetailsCache {
+  try {
+    const raw = localStorage.getItem(DETAILS_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === 'object' ? (parsed as DetailsCache) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function getCachedDetails(source: string, id: string): MediaItem | null {
+  const entry = readDetails()[`${source}:${id}`];
+  if (!entry?.item) return null;
+  if (Date.now() - entry.at > DETAILS_TTL) return null;
+  return entry.item;
+}
+
+export function setCachedDetails(source: string, id: string, item: MediaItem): void {
+  try {
+    const all = readDetails();
+    all[`${source}:${id}`] = { at: Date.now(), item };
+    const keys = Object.keys(all);
+    if (keys.length > DETAILS_MAX) {
+      keys
+        .sort((a, b) => all[a].at - all[b].at)
+        .slice(0, keys.length - DETAILS_MAX)
+        .forEach((k) => delete all[k]);
+    }
+    localStorage.setItem(DETAILS_KEY, JSON.stringify(all));
+  } catch {
+    /* a full disk only means the cache is skipped */
+  }
+}
+
+/** Remembers that this device already has the cloud copy at this stamp. */
+export function getStoredStamp(userId: string): string | null {
+  try {
+    return localStorage.getItem(`eclipse_stamp_v1_${userId}`);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredStamp(userId: string, stamp: string): void {
+  try {
+    localStorage.setItem(`eclipse_stamp_v1_${userId}`, stamp);
+  } catch {}
+}
+
 /** One copy of a title, not two. Same name, year and type is the same work. */
 export function dedupeWatchlist(list: WatchlistItem[]): WatchlistItem[] {
   const key = (item: WatchlistItem) =>

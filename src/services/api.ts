@@ -1,4 +1,5 @@
 import { MediaCategory, MediaItem, MediaSourceType } from '../types/media';
+import { getCachedDetails, setCachedDetails } from './storage';
 
 /**
  * Browser-only data layer.
@@ -1010,8 +1011,19 @@ async function fetchMangaDexDetails(
 }
 
 export async function fetchMediaDetails(source: MediaSourceType, sourceId: string): Promise<MediaItem> {
-  if (source === 'tmdb-movie' || source === 'tmdb-tv') return fetchTmdbDetails(source, sourceId);
-  if (source === 'anilist-anime') return fetchAniListDetails(sourceId);
-  return fetchMangaDexDetails(sourceId, source === 'mangadex-manga' ? 'manga' : 'manhwa');
+  // A week-old cast list is fine, and this keeps one open from meaning one
+  // more API call every time. It also keeps the shared free key under its rate.
+  const cached = getCachedDetails(source, sourceId);
+  if (cached) return cached;
+
+  const item =
+    source === 'tmdb-movie' || source === 'tmdb-tv'
+      ? await fetchTmdbDetails(source, sourceId)
+      : source === 'anilist-anime'
+        ? await fetchAniListDetails(sourceId)
+        : await fetchMangaDexDetails(sourceId, source === 'mangadex-manga' ? 'manga' : 'manhwa');
+
+  setCachedDetails(source, sourceId, item);
+  return item;
 }
 

@@ -10,6 +10,8 @@ import {
   normaliseWatchItem,
   mergeWatchlists,
   dedupeWatchlist,
+  getStoredStamp,
+  setStoredStamp,
 } from './services/storage';
 import {
   AccountUser,
@@ -187,9 +189,13 @@ export default function App() {
     (async () => {
       try {
         const stamp = await pullCloudStamp(account.id);
+        // The device may already hold this exact copy. Then the full row does
+        // not need to travel again, which keeps the free bandwidth small.
+        if (stamp && !lastStamp.current) lastStamp.current = getStoredStamp(account.id);
         if (stamp && stamp === lastStamp.current) return;
         const cloud = await pullCloudLibrary(account.id);
         lastStamp.current = stamp;
+        if (stamp) setStoredStamp(account.id, stamp);
         setWatchlist((local) => {
           const merged = mergeWatchlists(local, cloud);
           setStoredWatchlist(merged);
@@ -269,7 +275,7 @@ export default function App() {
           setSaveState('failed');
           flash('Could not save. Check your network.');
         });
-    }, 1200);
+    }, 4000);
     return () => clearTimeout(t);
   }, [watchlist, account, flash]);
 
