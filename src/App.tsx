@@ -864,6 +864,10 @@ export default function App() {
               </div>
             )}
           </div>
+          <footer className="pb-6 pt-2 text-[10px] leading-relaxed text-mist/70">
+            This product uses the TMDB API but is not endorsed or certified by TMDB. Anime data
+            from AniList. Hours are estimates from each title's runtime.
+          </footer>
         </main>
       </div>
 
