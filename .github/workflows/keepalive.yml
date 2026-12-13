@@ -1,0 +1,31 @@
+name: Keep Supabase awake
+
+# A free Supabase project pauses after 7 days with no use. One request a day
+# counts as use, so login keeps working.
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping the database
+        env:
+          URL: ${{ secrets.VITE_SUPABASE_URL }}
+          KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then
+            echo "VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY is not set."
+            exit 1
+          fi
+          code=$(curl -sS -o /dev/null -w '%{http_code}' \
+            "$URL/rest/v1/profiles?select=user_id&limit=1" \
+            -H "apikey: $KEY" -H "Authorization: Bearer $KEY")
+          echo "Supabase answered with HTTP $code"
+          test "$code" = "200"
